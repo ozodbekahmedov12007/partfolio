@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Github, ExternalLink, Mail, Send, ChevronRight, Terminal, Code2, Database, Cpu, Layers, Heart, MessageSquare, Instagram, Linkedin, Twitter, Lock, Moon, Sun, Globe } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
+import { apiFetch, getErrorMessage } from '../../lib/api';
 
 export default function PortfolioHome() {
   const { t, i18n } = useTranslation();
@@ -13,6 +14,8 @@ export default function PortfolioHome() {
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [contactForm, setContactForm] = useState({ name: '', email: '', message: '' });
   const [contactStatus, setContactStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
+  const [contactError, setContactError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [theme, setTheme] = useState(localStorage.getItem('theme') || 'dark');
   const [langMenuOpen, setLangMenuOpen] = useState(false);
 
@@ -36,30 +39,38 @@ export default function PortfolioHome() {
   };
 
   useEffect(() => {
-    fetch('/api/projects').then(res => res.json()).then(setProjects).catch(console.error);
-    fetch('/api/skills').then(res => res.json()).then(setSkills).catch(console.error);
-    fetch('/api/socials').then(res => res.json()).then(setSocials).catch(console.error);
-    fetch('/api/articles').then(res => res.json()).then(setArticles).catch(console.error);
-    fetch('/api/settings').then(res => res.json()).then(setSettings).catch(console.error);
+    const load = async <T,>(url: string, apply: (data: T) => void) => {
+      try {
+        apply(await apiFetch<T>(url));
+      } catch (error) {
+        console.error(`Failed to load ${url}:`, error);
+        setLoadError(getErrorMessage(error));
+      }
+    };
+
+    load<[]>('/api/projects', setProjects);
+    load<[]>('/api/skills', setSkills);
+    load<[]>('/api/socials', setSocials);
+    load<[]>('/api/articles', setArticles);
+    load<Record<string, string>>('/api/settings', setSettings);
   }, []);
 
   const handleContactSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setContactStatus('submitting');
+    setContactError('');
     try {
-      const res = await fetch('/api/messages', {
+      await apiFetch('/api/messages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(contactForm),
       });
-      if (res.ok) {
-        setContactStatus('success');
-        setContactForm({ name: '', email: '', message: '' });
-        setTimeout(() => setContactStatus('idle'), 3000);
-      } else {
-        setContactStatus('error');
-      }
-    } catch (err) {
+      setContactStatus('success');
+      setContactForm({ name: '', email: '', message: '' });
+      setTimeout(() => setContactStatus('idle'), 3000);
+    } catch (error) {
+      console.error('Failed to send contact message:', error);
+      setContactError(getErrorMessage(error));
       setContactStatus('error');
     }
   };
@@ -71,6 +82,12 @@ export default function PortfolioHome() {
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-[#030712] text-gray-900 dark:text-gray-300 font-sans selection:bg-cyan-500/30 selection:text-cyan-900 dark:selection:text-cyan-200 overflow-hidden transition-colors duration-300">
+      {loadError && (
+        <div className="fixed bottom-4 left-4 z-[60] max-w-sm rounded-xl border border-red-300 dark:border-red-500/40 bg-red-50 dark:bg-red-950/80 px-4 py-3 text-sm text-red-700 dark:text-red-300 shadow-lg">
+          Some content could not be loaded: {loadError}
+        </div>
+      )}
+
       {/* Background Effects */}
       <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden">
         {/* Spiral Logo Representation */}
@@ -627,7 +644,9 @@ export default function PortfolioHome() {
                   )}
                 </button>
                 {contactStatus === 'error' && (
-                  <p className="text-red-500 dark:text-red-400 text-sm text-center mt-2">{t('contact.error')}</p>
+                  <p className="text-red-500 dark:text-red-400 text-sm text-center mt-2">
+                    {t('contact.error')}{contactError ? ` (${contactError})` : ''}
+                  </p>
                 )}
               </form>
             </div>

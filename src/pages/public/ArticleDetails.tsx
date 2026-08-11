@@ -4,20 +4,33 @@ import { ChevronLeft, Terminal, Calendar, Eye, Share2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
+import { apiFetch, getErrorMessage } from '../../lib/api';
 
 export default function ArticleDetails() {
   const { id } = useParams();
   const { t, i18n } = useTranslation();
   const [article, setArticle] = useState<any>(null);
   const [settings, setSettings] = useState<Record<string, string>>({});
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
-    fetch(`/api/articles/${id}`)
-      .then(res => res.json())
-      .then(data => setArticle(data))
-      .catch(err => console.error(err));
-    fetch('/api/settings').then(res => res.json()).then(setSettings).catch(console.error);
+    apiFetch(`/api/articles/${id}`)
+      .then(setArticle)
+      .catch(error => {
+        console.error(`Failed to load article ${id}:`, error);
+        setLoadError(getErrorMessage(error));
+      });
+    apiFetch<Record<string, string>>('/api/settings')
+      .then(setSettings)
+      .catch(error => console.error('Failed to load settings:', error));
   }, [id]);
+
+  if (loadError) return (
+    <div className="min-h-screen bg-gray-50 dark:bg-[#030712] flex flex-col items-center justify-center gap-4 px-6 text-center">
+      <p className="text-red-600 dark:text-red-400 font-mono">{loadError}</p>
+      <Link to="/" className="text-cyan-600 dark:text-cyan-400 font-medium hover:underline">{t('projects.back')}</Link>
+    </div>
+  );
 
   if (!article) return (
     <div className="min-h-screen bg-gray-50 dark:bg-[#030712] flex items-center justify-center text-cyan-600 dark:text-cyan-400 font-mono">

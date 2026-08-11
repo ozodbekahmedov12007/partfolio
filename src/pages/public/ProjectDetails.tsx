@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { ChevronLeft, Github, ExternalLink, Terminal, Layers, Heart, MessageSquare, Send } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
+import { apiFetch, getErrorMessage, readJsonStorage } from '../../lib/api';
 
 export default function ProjectDetails() {
   const { id } = useParams();
@@ -13,21 +14,28 @@ export default function ProjectDetails() {
   const [isLiking, setIsLiking] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasLiked, setHasLiked] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [actionError, setActionError] = useState('');
 
   const [settings, setSettings] = useState<Record<string, string>>({});
 
-  const fetchProject = () => {
-    fetch(`/api/projects/${id}`)
-      .then(res => res.json())
-      .then(data => setProject(data))
-      .catch(err => console.error(err));
+  const fetchProject = async () => {
+    try {
+      setProject(await apiFetch(`/api/projects/${id}`));
+      setLoadError('');
+    } catch (error) {
+      console.error(`Failed to load project ${id}:`, error);
+      setLoadError(getErrorMessage(error));
+    }
   };
 
   useEffect(() => {
-    fetchProject();
-    fetch('/api/settings').then(res => res.json()).then(setSettings).catch(console.error);
-    const likedProjects = JSON.parse(localStorage.getItem('liked_projects') || '[]');
-    if (likedProjects.includes(id)) {
+    void fetchProject();
+    apiFetch<Record<string, string>>('/api/settings')
+      .then(setSettings)
+      .catch(error => console.error('Failed to load settings:', error));
+    const likedProjects = readJsonStorage<string[]>('liked_projects', []);
+    if (id !== undefined && likedProjects.includes(id)) {
       setHasLiked(true);
     }
   }, [id]);
@@ -35,17 +43,18 @@ export default function ProjectDetails() {
   const handleLike = async () => {
     if (isLiking || hasLiked) return;
     setIsLiking(true);
+    setActionError('');
     try {
-      const res = await fetch(`/api/projects/${id}/like`, { method: 'POST' });
-      if (res.ok) {
-        const data = await res.json();
-        setProject((prev: any) => ({ ...prev, likes: data.likes }));
-        
-        const likedProjects = JSON.parse(localStorage.getItem('liked_projects') || '[]');
-        likedProjects.push(id);
-        localStorage.setItem('liked_projects', JSON.stringify(likedProjects));
-        setHasLiked(true);
-      }
+      const data = await apiFetch<{ likes: number }>(`/api/projects/${id}/like`, { method: 'POST' });
+      setProject((prev: any) => ({ ...prev, likes: data.likes }));
+
+      const likedProjects = readJsonStorage<string[]>('liked_projects', []);
+      if (id !== undefined) likedProjects.push(id);
+      localStorage.setItem('liked_projects', JSON.stringify(likedProjects));
+      setHasLiked(true);
+    } catch (error) {
+      console.error('Failed to like project:', error);
+      setActionError(getErrorMessage(error));
     } finally {
       setIsLiking(false);
     }
@@ -55,21 +64,30 @@ export default function ProjectDetails() {
     e.preventDefault();
     if (!commentText.trim()) return;
     setIsSubmitting(true);
+    setActionError('');
     try {
-      const res = await fetch(`/api/projects/${id}/comments`, {
+      await apiFetch(`/api/projects/${id}/comments`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: commentText, author: commentAuthor || 'Anonymous' })
       });
-      if (res.ok) {
-        setCommentText('');
-        setCommentAuthor('');
-        fetchProject(); // Refresh comments
-      }
+      setCommentText('');
+      setCommentAuthor('');
+      await fetchProject(); // Refresh comments
+    } catch (error) {
+      console.error('Failed to post comment:', error);
+      setActionError(getErrorMessage(error));
     } finally {
       setIsSubmitting(false);
     }
   };
+
+  if (loadError) return (
+    <div className="min-h-screen bg-gray-50 dark:bg-[#030712] flex flex-col items-center justify-center gap-4 px-6 text-center transition-colors duration-300">
+      <p className="text-red-600 dark:text-red-400 font-mono">{loadError}</p>
+      <Link to="/" className="text-cyan-600 dark:text-cyan-400 font-medium hover:underline">{t('projects.back')}</Link>
+    </div>
+  );
 
   if (!project) return (
     <div className="min-h-screen bg-gray-50 dark:bg-[#030712] flex items-center justify-center text-cyan-600 dark:text-cyan-400 font-mono transition-colors duration-300">
@@ -219,6 +237,9 @@ export default function ProjectDetails() {
               >
                 {isSubmitting ? t('projects.posting') : t('projects.postComment')} <Send size={16} />
               </button>
+              {actionError && (
+                <p className="text-red-500 dark:text-red-400 text-sm">{actionError}</p>
+              )}
             </form>
           </div>
         </motion.div>

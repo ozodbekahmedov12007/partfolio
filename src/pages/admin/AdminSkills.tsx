@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Trash2, Code2 } from 'lucide-react';
+import { apiFetch, authHeaders, getErrorMessage, jsonAuthHeaders } from '../../lib/api';
 
 export default function AdminSkills() {
   const [skills, setSkills] = useState([]);
@@ -11,23 +12,29 @@ export default function AdminSkills() {
     category_ru: '', 
     percentage: 80 
   });
+  const [error, setError] = useState('');
 
   const fetchSkills = async () => {
-    const res = await fetch('/api/skills');
-    if (res.ok) setSkills(await res.json());
+    try {
+      setSkills(await apiFetch('/api/skills'));
+      setError('');
+    } catch (err) {
+      console.error('Failed to load skills:', err);
+      setError(`Could not load skills: ${getErrorMessage(err)}`);
+    }
   };
 
   useEffect(() => { fetchSkills(); }, []);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    const token = localStorage.getItem('adminToken');
-    const res = await fetch('/api/skills', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-      body: JSON.stringify(newSkill)
-    });
-    if (res.ok) {
+    try {
+      await apiFetch('/api/skills', {
+        method: 'POST',
+        headers: jsonAuthHeaders(),
+        body: JSON.stringify(newSkill)
+      });
+      setError('');
       setIsAdding(false);
       setNewSkill({ 
         name: '', 
@@ -36,23 +43,32 @@ export default function AdminSkills() {
         category_ru: '', 
         percentage: 80 
       });
-      fetchSkills();
-    } else {
-      alert('Failed to add skill');
+      await fetchSkills();
+    } catch (err) {
+      console.error('Failed to add skill:', err);
+      setError(`Failed to add skill: ${getErrorMessage(err)}`);
     }
   };
 
   const handleDelete = async (id: string) => {
-    const token = localStorage.getItem('adminToken');
-    const res = await fetch(`/api/skills/${id}`, {
-      method: 'DELETE',
-      headers: { 'Authorization': `Bearer ${token}` }
-    });
-    if (res.ok) fetchSkills();
+    try {
+      await apiFetch(`/api/skills/${id}`, {
+        method: 'DELETE',
+        headers: authHeaders()
+      });
+      setError('');
+      await fetchSkills();
+    } catch (err) {
+      console.error('Failed to delete skill:', err);
+      setError(`Failed to delete skill: ${getErrorMessage(err)}`);
+    }
   };
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+      )}
       <div className="flex justify-between items-center">
         <h2 className="text-2xl font-bold text-gray-900">Manage Skills</h2>
         <button onClick={() => setIsAdding(!isAdding)} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors shadow-sm">

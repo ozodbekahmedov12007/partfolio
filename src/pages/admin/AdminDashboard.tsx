@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { apiFetch, authHeaders, getErrorMessage } from '../../lib/api';
 
 export default function AdminDashboard() {
   const [stats, setStats] = useState({
@@ -11,16 +12,16 @@ export default function AdminDashboard() {
     totalProjectLikes: 0,
     totalComments: 0
   });
+  const [error, setError] = useState('');
 
   useEffect(() => {
     const fetchStats = async () => {
-      const token = localStorage.getItem('adminToken');
-      const res = await fetch('/api/analytics', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setStats(data);
+      try {
+        setStats(await apiFetch('/api/analytics', { headers: authHeaders() }));
+        setError('');
+      } catch (err) {
+        console.error('Failed to load analytics:', err);
+        setError(getErrorMessage(err));
       }
     };
     fetchStats();
@@ -28,6 +29,11 @@ export default function AdminDashboard() {
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          Could not load statistics: {error}
+        </div>
+      )}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <StatCard title="Total Projects" value={stats.totalProjects} />
         <StatCard title="Project Views" value={stats.totalProjectViews} />

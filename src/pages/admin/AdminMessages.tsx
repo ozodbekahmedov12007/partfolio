@@ -1,39 +1,56 @@
 import React, { useState, useEffect } from 'react';
 import { Mail, Trash2, CheckCircle, Circle } from 'lucide-react';
+import { apiFetch, authHeaders, getErrorMessage } from '../../lib/api';
 
 export default function AdminMessages() {
   const [messages, setMessages] = useState([]);
+  const [error, setError] = useState('');
 
   const fetchMessages = async () => {
-    const token = localStorage.getItem('adminToken');
-    const res = await fetch('/api/messages', {
-      headers: { 'Authorization': `Bearer ${token}` }
-    });
-    if (res.ok) setMessages(await res.json());
+    try {
+      setMessages(await apiFetch('/api/messages', { headers: authHeaders() }));
+      setError('');
+    } catch (err) {
+      console.error('Failed to load messages:', err);
+      setError(`Could not load messages: ${getErrorMessage(err)}`);
+    }
   };
 
   useEffect(() => { fetchMessages(); }, []);
 
   const handleMarkRead = async (id: string) => {
-    const token = localStorage.getItem('adminToken');
-    const res = await fetch(`/api/messages/${id}/read`, {
-      method: 'PUT',
-      headers: { 'Authorization': `Bearer ${token}` }
-    });
-    if (res.ok) fetchMessages();
+    try {
+      await apiFetch(`/api/messages/${id}/read`, {
+        method: 'PUT',
+        headers: authHeaders()
+      });
+      setError('');
+      await fetchMessages();
+    } catch (err) {
+      console.error('Failed to mark message as read:', err);
+      setError(`Failed to mark message as read: ${getErrorMessage(err)}`);
+    }
   };
 
   const handleDelete = async (id: string) => {
-    const token = localStorage.getItem('adminToken');
-    const res = await fetch(`/api/messages/${id}`, {
-      method: 'DELETE',
-      headers: { 'Authorization': `Bearer ${token}` }
-    });
-    if (res.ok) fetchMessages();
+    try {
+      await apiFetch(`/api/messages/${id}`, {
+        method: 'DELETE',
+        headers: authHeaders()
+      });
+      setError('');
+      await fetchMessages();
+    } catch (err) {
+      console.error('Failed to delete message:', err);
+      setError(`Failed to delete message: ${getErrorMessage(err)}`);
+    }
   };
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+      )}
       <div className="flex justify-between items-center">
         <h2 className="text-2xl font-bold text-gray-900">Messages</h2>
       </div>
