@@ -6,3 +6,8 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Local SQLite database (may contain credentials/user data)
+*.db
+*.db-journal
+prisma/*.db

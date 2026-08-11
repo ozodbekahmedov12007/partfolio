@@ -1,3 +1,4 @@
+import dotenv from 'dotenv';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
@@ -14,6 +15,9 @@ import TelegramBot from 'node-telegram-bot-api';
 import nodemailer from 'nodemailer';
 import { Resend } from 'resend';
 
+dotenv.config({ path: '.env.local' });
+dotenv.config();
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -29,12 +33,20 @@ const globalForBot = globalThis as unknown as {
   bot: TelegramBot | undefined
 }
 
-const JWT_SECRET = process.env.JWT_SECRET || 'super-secret-jwt-key-for-dev';
+const PORT = Number(process.env.PORT) || 3000;
+
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) {
+  throw new Error('JWT_SECRET environment variable is required');
+}
+
+// Setting keys that hold credentials and must never be exposed through the API
+const SECRET_SETTING_KEYS = new Set(['telegramBotToken', 'smtpUser', 'smtpPass', 'resendApiKey', 'telegramAdminId']);
 
 // Email Setup Helper
 async function getTransporter() {
-  const smtpUser = await getSetting('smtpUser', process.env.SMTP_USER || 'ozodbekahmedov12007@gmail.com');
-  const smtpPass = await getSetting('smtpPass', process.env.SMTP_PASS || 'tvliaxtwevnhakkq');
+  const smtpUser = await getSetting('smtpUser', process.env.SMTP_USER || '');
+  const smtpPass = await getSetting('smtpPass', process.env.SMTP_PASS || '');
   
   return nodemailer.createTransport({
     service: 'gmail',
@@ -47,8 +59,8 @@ async function getTransporter() {
 
 async function sendEmailReply(to: string, text: string) {
   const resendApiKey = await getSetting('resendApiKey', process.env.RESEND_API_KEY || '');
-  const smtpUser = await getSetting('smtpUser', process.env.SMTP_USER || 'ozodbekahmedov12007@gmail.com');
-  const smtpPass = await getSetting('smtpPass', process.env.SMTP_PASS || 'tvliaxtwevnhakkq');
+  const smtpUser = await getSetting('smtpUser', process.env.SMTP_USER || '');
+  const smtpPass = await getSetting('smtpPass', process.env.SMTP_PASS || '');
 
   // Try Resend first if API key is provided
   if (resendApiKey) {
@@ -95,11 +107,11 @@ async function getSetting(key: string, defaultValue: string): Promise<string> {
 }
 
 async function initTelegramBot() {
-  const TELEGRAM_BOT_TOKEN = await getSetting('telegramBotToken', '8231514153:AAHCQ4nvvEjl4ssGAl04n9aUEFhPzYjGfTY');
-  const TELEGRAM_ADMIN_ID_STR = await getSetting('telegramAdminId', '5976393074');
+  const TELEGRAM_BOT_TOKEN = await getSetting('telegramBotToken', process.env.TELEGRAM_BOT_TOKEN || '');
+  const TELEGRAM_ADMIN_ID_STR = await getSetting('telegramAdminId', process.env.TELEGRAM_ADMIN_ID || '');
   const TELEGRAM_ADMIN_ID = parseInt(TELEGRAM_ADMIN_ID_STR);
 
-  if (TELEGRAM_BOT_TOKEN) {
+  if (TELEGRAM_BOT_TOKEN && Number.isInteger(TELEGRAM_ADMIN_ID)) {
     // Stop existing bot if it exists in globalThis (for dev restarts)
     if (globalForBot.bot) {
       try {
@@ -112,7 +124,7 @@ async function initTelegramBot() {
 
     const bot = new TelegramBot(TELEGRAM_BOT_TOKEN, { polling: false });
     globalForBot.bot = bot;
-    console.log('Bot: Initialized with token:', TELEGRAM_BOT_TOKEN.substring(0, 10) + '...');
+    console.log('Bot: Initialized');
 
     // Clear webhook and start polling
     try {
@@ -149,7 +161,7 @@ async function initTelegramBot() {
         return;
       }
 
-      const appUrl = process.env.APP_URL || 'https://ais-dev-rmgam3lgkcvjnwnqrkx3mb-286698538942.asia-southeast1.run.app';
+      const appUrl = process.env.APP_URL || `http://localhost:${PORT}`;
       const opts = {
         reply_markup: {
           inline_keyboard: [
@@ -232,6 +244,7 @@ async function initTelegramBot() {
       const text = msg.text;
 
       if (!text || text.startsWith('/')) return;
+      if (msg.from?.id !== TELEGRAM_ADMIN_ID) return;
 
       let targetMessageId: string | null = null;
       let targetEmail: string | null = null;
@@ -310,7 +323,6 @@ async function initTelegramBot() {
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
 
   // Initialize Telegram Bot
   await initTelegramBot();
@@ -319,13 +331,25 @@ async function startServer() {
   app.set('trust proxy', 1);
 
   // Middleware
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
-  app.use(cors());
-  
-  // Helmet for security headers, but disable contentSecurityPolicy for Vite dev server
+
+  // Helmet for security headers. CSP is disabled in development because the Vite
+  // dev server injects inline scripts.
   app.use(helmet({
-    contentSecurityPolicy: false,
+    contentSecurityPolicy: process.env.NODE_ENV === 'production' ? undefined : false,
+  }));
+
+  // CORS: same-origin only unless explicit origins are allowlisted via CORS_ORIGINS
+  const allowedOrigins = (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map(o => o.trim())
+    .filter(Boolean);
+  app.use(cors({
+    origin: (origin, callback) => {
+      callback(null, !origin || allowedOrigins.includes(origin));
+    },
+    credentials: true,
   }));
 
   // Rate limiting
@@ -336,6 +360,15 @@ async function startServer() {
     legacyHeaders: false,
   });
   app.use('/api/', apiLimiter);
+
+  // Stricter limit on authentication to slow down credential brute-forcing
+  const loginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    skipSuccessfulRequests: true,
+  });
 
   // --- API Routes ---
 
@@ -355,7 +388,7 @@ async function startServer() {
   };
 
   // Auth Routes
-  app.post('/api/auth/login', async (req, res) => {
+  app.post('/api/auth/login', loginLimiter, async (req, res) => {
     try {
       const schema = z.object({
         email: z.string().email(),
@@ -366,13 +399,11 @@ async function startServer() {
 
       const admin = await prisma.admin.findUnique({ where: { email } });
       if (!admin) {
-        console.log(`Login failed: Admin not found for ${email}`);
         return res.status(401).json({ error: 'Invalid credentials' });
       }
 
       const isMatch = await bcrypt.compare(password, admin.password);
       if (!isMatch) {
-        console.log(`Login failed: Password mismatch for ${email}`);
         return res.status(401).json({ error: 'Invalid credentials' });
       }
 
@@ -434,19 +465,24 @@ async function startServer() {
   app.post('/api/projects/:id/comments', async (req, res) => {
     try {
       const schema = z.object({
-        text: z.string().min(1),
-        author: z.string().optional().default('Anonymous'),
+        text: z.string().min(1).max(2000),
+        author: z.string().max(80).optional().default('Anonymous'),
       });
       const data = schema.parse(req.body);
+
+      const project = await prisma.project.findUnique({ where: { id: req.params.id }, select: { id: true } });
+      if (!project) return res.status(404).json({ error: 'Project not found' });
+
       const comment = await prisma.comment.create({
         data: {
           text: data.text,
           author: data.author || 'Anonymous',
-          projectId: req.params.id
+          projectId: project.id
         }
       });
       res.status(201).json(comment);
     } catch (e) {
+      if (e instanceof z.ZodError) return res.status(400).json({ error: 'Invalid comment' });
       res.status(500).json({ error: 'Error adding comment' });
     }
   });
@@ -524,11 +560,12 @@ async function startServer() {
   });
 
   // Settings Routes
+  // Public settings: credential-bearing keys are stripped out
   app.get('/api/settings', async (req, res) => {
     try {
       const settings = await prisma.setting.findMany();
       const settingsMap = settings.reduce((acc, setting) => {
-        acc[setting.key] = setting.value;
+        if (!SECRET_SETTING_KEYS.has(setting.key)) acc[setting.key] = setting.value;
         return acc;
       }, {} as Record<string, string>);
       res.json(settingsMap);
@@ -539,17 +576,18 @@ async function startServer() {
 
   app.post('/api/settings', authenticateAdmin, async (req, res) => {
     try {
-      const settings = req.body; // Expecting an object of key-value pairs
-      
-      // Update each setting
+      const schema = z.record(
+        z.string().regex(/^[A-Za-z0-9_]{1,64}$/),
+        z.string().max(20000)
+      );
+      const settings = schema.parse(req.body);
+
       for (const [key, value] of Object.entries(settings)) {
-        if (typeof value === 'string') {
-          await prisma.setting.upsert({
-            where: { key },
-            update: { value },
-            create: { key, value }
-          });
-        }
+        await prisma.setting.upsert({
+          where: { key },
+          update: { value },
+          create: { key, value }
+        });
       }
       res.json({ message: 'Settings updated successfully' });
     } catch (e) {
@@ -563,14 +601,17 @@ async function startServer() {
         return res.status(400).json({ error: 'Telegram bot sozlangan emas.' });
       }
       
-      const adminIdStr = await getSetting('telegramAdminId', '5976393074');
+      const adminIdStr = await getSetting('telegramAdminId', process.env.TELEGRAM_ADMIN_ID || '');
       const adminId = parseInt(adminIdStr);
-      
+      if (!Number.isInteger(adminId)) {
+        return res.status(400).json({ error: 'Telegram admin ID sozlangan emas.' });
+      }
+
       await globalForBot.bot.sendMessage(adminId, "🔔 Bu sinov xabari! Telegram botingiz muvaffaqiyatli ishlamoqda.");
       res.json({ success: true, message: 'Sinov xabari yuborildi!' });
     } catch (error: any) {
       console.error('Test bot error:', error);
-      res.status(500).json({ error: `Xatolik: ${error.message}` });
+      res.status(500).json({ error: 'Sinov xabarini yuborishda xatolik.' });
     }
   });
 
@@ -619,8 +660,14 @@ async function startServer() {
 
   app.get('/api/articles/:id', async (req, res) => {
     try {
+      const existing = await prisma.article.findFirst({
+        where: { id: req.params.id, published: true },
+        select: { id: true },
+      });
+      if (!existing) return res.status(404).json({ error: 'Article not found' });
+
       const article = await prisma.article.update({
-        where: { id: req.params.id },
+        where: { id: existing.id },
         data: { views: { increment: 1 } }
       });
       res.json(article);
@@ -681,15 +728,15 @@ async function startServer() {
   app.post('/api/messages', async (req, res) => {
     try {
       const schema = z.object({
-        name: z.string().min(1),
-        email: z.string().email(),
-        message: z.string().min(1),
+        name: z.string().min(1).max(100),
+        email: z.string().email().max(200),
+        message: z.string().min(1).max(5000),
       });
       const data = schema.parse(req.body);
       const message = await prisma.message.create({ data });
       
       if (globalForBot.bot) {
-        const adminIdStr = await getSetting('telegramAdminId', '5976393074');
+        const adminIdStr = await getSetting('telegramAdminId', process.env.TELEGRAM_ADMIN_ID || '');
         const adminId = parseInt(adminIdStr);
         const text = `📬 Yangi xabar!\n\n👤 Ism: ${data.name}\n📧 Email: ${data.email}\n💬 Xabar: ${data.message}\n\n💡 Maslahat: Bu xabarga "Reply" qilib javob yozishingiz mumkin.\n\n#ID_${message.id}\n#EMAIL_${data.email}`;
         
@@ -794,29 +841,20 @@ async function startServer() {
     }
   });
 
-  // Force reset/ensure admin for user
-  const targetEmail = 'ozodbekahmedov12007@gmail.com';
-  const targetPassword = 'ozodbek2280';
-  const hashedPassword = await bcrypt.hash(targetPassword, 10);
-
-  // We use a transaction to ensure we have exactly one admin with these credentials
-  await prisma.$transaction([
-    prisma.admin.deleteMany({
-      where: {
-        OR: [
-          { email: targetEmail },
-          { email: 'admin@example.com' }
-        ]
-      }
-    }),
-    prisma.admin.create({
-      data: {
-        email: targetEmail,
-        password: hashedPassword,
-      }
-    })
-  ]);
-  console.log(`Admin credentials forced to: ${targetEmail} / ${targetPassword}`);
+  // Seed the initial admin only when none exists; credentials come from the environment
+  const adminCount = await prisma.admin.count();
+  if (adminCount === 0) {
+    const seedEmail = process.env.ADMIN_EMAIL;
+    const seedPassword = process.env.ADMIN_PASSWORD;
+    if (seedEmail && seedPassword) {
+      await prisma.admin.create({
+        data: { email: seedEmail.trim().toLowerCase(), password: await bcrypt.hash(seedPassword, 12) },
+      });
+      console.log(`Seeded initial admin account for ${seedEmail}`);
+    } else {
+      console.warn('No admin account exists. Set ADMIN_EMAIL and ADMIN_PASSWORD to seed one.');
+    }
+  }
 
   // Vite middleware for development
   if (process.env.NODE_ENV !== 'production') {
