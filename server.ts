@@ -13,6 +13,29 @@ import { fileURLToPath } from 'url';
 import TelegramBot from 'node-telegram-bot-api';
 import nodemailer from 'nodemailer';
 import { Resend } from 'resend';
+import {
+  adminCredentialsSchema,
+  articleCreateSchema,
+  articleUpdateSchema,
+  commentSchema,
+  loginSchema,
+  messageSchema,
+  normalizeEmail,
+  projectSchema,
+  skillSchema,
+  socialLinkSchema,
+} from './src/lib/validation';
+import {
+  buildNewMessageNotification,
+  buildStatusText,
+  isCommand,
+  parseReplyCallbackData,
+  parseReplyTags,
+} from './src/lib/telegram';
+import { parseAdminId, stringSettingEntries, toSettingsMap } from './src/lib/settings';
+import { sumProjectStats } from './src/lib/analytics';
+import { isSmtpConfigured as smtpIsConfigured, normalizeSmtpPass, normalizeSmtpUser } from './src/lib/email';
+import { serializeTechStack, withParsedTechStack } from './src/lib/projects';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -39,8 +62,8 @@ async function getTransporter() {
   return nodemailer.createTransport({
     service: 'gmail',
     auth: {
-      user: smtpUser.trim(),
-      pass: smtpPass.replace(/\s/g, ''),
+      user: normalizeSmtpUser(smtpUser),
+      pass: normalizeSmtpPass(smtpPass),
     },
   });
 }
@@ -68,8 +91,7 @@ async function sendEmailReply(to: string, text: string) {
   }
 
   // Fallback to SMTP
-  const isSmtpConfigured = smtpUser && smtpUser.includes('@') && smtpPass;
-  if (isSmtpConfigured) {
+  if (smtpIsConfigured(smtpUser, smtpPass)) {
     const transporter = await getTransporter();
     await transporter.sendMail({
       from: smtpUser,
@@ -97,7 +119,7 @@ async function getSetting(key: string, defaultValue: string): Promise<string> {
 async function initTelegramBot() {
   const TELEGRAM_BOT_TOKEN = await getSetting('telegramBotToken', '8231514153:AAHCQ4nvvEjl4ssGAl04n9aUEFhPzYjGfTY');
   const TELEGRAM_ADMIN_ID_STR = await getSetting('telegramAdminId', '5976393074');
-  const TELEGRAM_ADMIN_ID = parseInt(TELEGRAM_ADMIN_ID_STR);
+  const TELEGRAM_ADMIN_ID = parseAdminId(TELEGRAM_ADMIN_ID_STR);
 
   if (TELEGRAM_BOT_TOKEN) {
     // Stop existing bot if it exists in globalThis (for dev restarts)
@@ -182,12 +204,13 @@ async function initTelegramBot() {
         const resendKey = await getSetting('resendApiKey', '');
         const smtpUser = await getSetting('smtpUser', '');
 
-        const statusText = `📊 **Bot Status**\n\n` +
-          `📩 Jami xabarlar: ${messageCount}\n` +
-          `🆕 O'qilmagan: ${unreadCount}\n` +
-          `📧 Resend: ${resendKey ? "✅ Sozlangan" : "❌ Yo'q"}\n` +
-          `📧 SMTP: ${smtpUser ? "✅ Sozlangan" : "❌ Yo'q"}\n` +
-          `🕒 Server vaqti: ${new Date().toLocaleString()}`;
+        const statusText = buildStatusText({
+          messageCount,
+          unreadCount,
+          resendConfigured: Boolean(resendKey),
+          smtpConfigured: Boolean(smtpUser),
+          serverTime: new Date().toLocaleString(),
+        });
 
         bot.sendMessage(chatId, statusText, { parse_mode: 'Markdown' });
       } catch (e: any) {
@@ -201,8 +224,8 @@ async function initTelegramBot() {
 
       if (callbackQuery.data === 'other_site') {
         bot.answerCallbackQuery(callbackQuery.id, { text: "Bu sayt hali qo'shilmagan." });
-      } else if (callbackQuery.data?.startsWith('reply_')) {
-        const messageId = callbackQuery.data.replace('reply_', '');
+      } else if (parseReplyCallbackData(callbackQuery.data)) {
+        const messageId = parseReplyCallbackData(callbackQuery.data)!;
         console.log(`Bot: Admin clicked reply for messageId: ${messageId}`);
         
         // Check if message exists before asking for reply
@@ -231,24 +254,18 @@ async function initTelegramBot() {
       const chatId = msg.chat.id;
       const text = msg.text;
 
-      if (!text || text.startsWith('/')) return;
-
-      let targetMessageId: string | null = null;
-      let targetEmail: string | null = null;
+      if (isCommand(text)) return;
 
       // 1. Check if it's a reply to a bot message with tags
-      if (msg.reply_to_message?.text) {
-        const idMatch = msg.reply_to_message.text.match(/#ID_([a-f0-9-]{36})/);
-        const emailMatch = msg.reply_to_message.text.match(/#EMAIL_([^\s\n]+)/);
-        
-        if (idMatch) {
-          targetMessageId = idMatch[1];
-          console.log(`Bot: Detected direct reply to message ID: ${targetMessageId}`);
-        }
-        if (emailMatch) {
-          targetEmail = emailMatch[1];
-          console.log(`Bot: Detected email from tag: ${targetEmail}`);
-        }
+      const tags = parseReplyTags(msg.reply_to_message?.text);
+      let targetMessageId: string | null = tags.messageId;
+      let targetEmail: string | null = tags.email;
+
+      if (targetMessageId) {
+        console.log(`Bot: Detected direct reply to message ID: ${targetMessageId}`);
+      }
+      if (targetEmail) {
+        console.log(`Bot: Detected email from tag: ${targetEmail}`);
       }
 
       // 2. Fallback to in-memory state
@@ -357,12 +374,8 @@ async function startServer() {
   // Auth Routes
   app.post('/api/auth/login', async (req, res) => {
     try {
-      const schema = z.object({
-        email: z.string().email(),
-        password: z.string().min(6),
-      });
-      let { email, password } = schema.parse(req.body);
-      email = email.trim().toLowerCase();
+      let { email, password } = loginSchema.parse(req.body);
+      email = normalizeEmail(email);
 
       const admin = await prisma.admin.findUnique({ where: { email } });
       if (!admin) {
@@ -403,7 +416,7 @@ async function startServer() {
       orderBy: { createdAt: 'desc' },
       include: { comments: true }
     });
-    res.json(projects.map(p => ({ ...p, techStack: JSON.parse(p.techStack) })));
+    res.json(projects.map(withParsedTechStack));
   });
 
   app.get('/api/projects/:id', async (req, res) => {
@@ -413,7 +426,7 @@ async function startServer() {
         include: { comments: { orderBy: { createdAt: 'desc' } } }
       });
       if (!project) return res.status(404).json({ error: 'Not found' });
-      res.json({ ...project, techStack: JSON.parse(project.techStack) });
+      res.json(withParsedTechStack(project));
     } catch (e) {
       res.status(500).json({ error: 'Error fetching project' });
     }
@@ -433,11 +446,7 @@ async function startServer() {
 
   app.post('/api/projects/:id/comments', async (req, res) => {
     try {
-      const schema = z.object({
-        text: z.string().min(1),
-        author: z.string().optional().default('Anonymous'),
-      });
-      const data = schema.parse(req.body);
+      const data = commentSchema.parse(req.body);
       const comment = await prisma.comment.create({
         data: {
           text: data.text,
@@ -453,27 +462,15 @@ async function startServer() {
 
   app.post('/api/projects', authenticateAdmin, async (req, res) => {
     try {
-      const schema = z.object({
-        title: z.string().min(1),
-        title_uz: z.string().optional().or(z.literal('')),
-        title_ru: z.string().optional().or(z.literal('')),
-        description: z.string().min(1),
-        description_uz: z.string().optional().or(z.literal('')),
-        description_ru: z.string().optional().or(z.literal('')),
-        techStack: z.array(z.string()),
-        githubLink: z.string().url().optional().or(z.literal('')),
-        liveLink: z.string().url().optional().or(z.literal('')),
-        imageUrl: z.string().optional().or(z.literal('')),
-      });
-      const data = schema.parse(req.body);
+      const data = projectSchema.parse(req.body);
 
       const project = await prisma.project.create({
         data: {
           ...data,
-          techStack: JSON.stringify(data.techStack),
+          techStack: serializeTechStack(data.techStack),
         },
       });
-      res.status(201).json({ ...project, techStack: JSON.parse(project.techStack) });
+      res.status(201).json(withParsedTechStack(project));
     } catch (error: any) {
       if (error instanceof z.ZodError) {
         return res.status(400).json({ error: (error as any).errors });
@@ -499,14 +496,7 @@ async function startServer() {
 
   app.post('/api/skills', authenticateAdmin, async (req, res) => {
     try {
-      const schema = z.object({
-        name: z.string().min(1),
-        category: z.string().min(1),
-        category_uz: z.string().optional().or(z.literal('')),
-        category_ru: z.string().optional().or(z.literal('')),
-        percentage: z.number().min(0).max(100).optional().default(80),
-      });
-      const data = schema.parse(req.body);
+      const data = skillSchema.parse(req.body);
       const skill = await prisma.skill.create({ data });
       res.status(201).json(skill);
     } catch (e) {
@@ -527,11 +517,7 @@ async function startServer() {
   app.get('/api/settings', async (req, res) => {
     try {
       const settings = await prisma.setting.findMany();
-      const settingsMap = settings.reduce((acc, setting) => {
-        acc[setting.key] = setting.value;
-        return acc;
-      }, {} as Record<string, string>);
-      res.json(settingsMap);
+      res.json(toSettingsMap(settings));
     } catch (e) {
       res.status(500).json({ error: 'Error fetching settings' });
     }
@@ -539,17 +525,13 @@ async function startServer() {
 
   app.post('/api/settings', authenticateAdmin, async (req, res) => {
     try {
-      const settings = req.body; // Expecting an object of key-value pairs
-      
-      // Update each setting
-      for (const [key, value] of Object.entries(settings)) {
-        if (typeof value === 'string') {
-          await prisma.setting.upsert({
-            where: { key },
-            update: { value },
-            create: { key, value }
-          });
-        }
+      // Expecting an object of key-value pairs
+      for (const { key, value } of stringSettingEntries(req.body)) {
+        await prisma.setting.upsert({
+          where: { key },
+          update: { value },
+          create: { key, value }
+        });
       }
       res.json({ message: 'Settings updated successfully' });
     } catch (e) {
@@ -564,7 +546,7 @@ async function startServer() {
       }
       
       const adminIdStr = await getSetting('telegramAdminId', '5976393074');
-      const adminId = parseInt(adminIdStr);
+      const adminId = parseAdminId(adminIdStr);
       
       await globalForBot.bot.sendMessage(adminId, "🔔 Bu sinov xabari! Telegram botingiz muvaffaqiyatli ishlamoqda.");
       res.json({ success: true, message: 'Sinov xabari yuborildi!' });
@@ -582,11 +564,7 @@ async function startServer() {
 
   app.post('/api/socials', authenticateAdmin, async (req, res) => {
     try {
-      const schema = z.object({
-        platform: z.string().min(1),
-        url: z.string().url(),
-      });
-      const data = schema.parse(req.body);
+      const data = socialLinkSchema.parse(req.body);
       const social = await prisma.socialLink.create({ data });
       res.status(201).json(social);
     } catch (e) {
@@ -631,16 +609,7 @@ async function startServer() {
 
   app.post('/api/articles', authenticateAdmin, async (req, res) => {
     try {
-      const schema = z.object({
-        title: z.string().min(1),
-        title_uz: z.string().optional().or(z.literal('')),
-        title_ru: z.string().optional().or(z.literal('')),
-        content: z.string().min(1),
-        content_uz: z.string().optional().or(z.literal('')),
-        content_ru: z.string().optional().or(z.literal('')),
-        published: z.boolean().default(false),
-      });
-      const data = schema.parse(req.body);
+      const data = articleCreateSchema.parse(req.body);
       const article = await prisma.article.create({ data });
       res.status(201).json(article);
     } catch (error: any) {
@@ -651,16 +620,7 @@ async function startServer() {
 
   app.put('/api/articles/:id', authenticateAdmin, async (req, res) => {
     try {
-      const schema = z.object({
-        title: z.string().min(1).optional(),
-        title_uz: z.string().optional().or(z.literal('')),
-        title_ru: z.string().optional().or(z.literal('')),
-        content: z.string().min(1).optional(),
-        content_uz: z.string().optional().or(z.literal('')),
-        content_ru: z.string().optional().or(z.literal('')),
-        published: z.boolean().optional(),
-      });
-      const data = schema.parse(req.body);
+      const data = articleUpdateSchema.parse(req.body);
       const article = await prisma.article.update({ where: { id: req.params.id }, data });
       res.json(article);
     } catch (error: any) {
@@ -680,18 +640,13 @@ async function startServer() {
   // Messages Routes
   app.post('/api/messages', async (req, res) => {
     try {
-      const schema = z.object({
-        name: z.string().min(1),
-        email: z.string().email(),
-        message: z.string().min(1),
-      });
-      const data = schema.parse(req.body);
+      const data = messageSchema.parse(req.body);
       const message = await prisma.message.create({ data });
       
       if (globalForBot.bot) {
         const adminIdStr = await getSetting('telegramAdminId', '5976393074');
-        const adminId = parseInt(adminIdStr);
-        const text = `📬 Yangi xabar!\n\n👤 Ism: ${data.name}\n📧 Email: ${data.email}\n💬 Xabar: ${data.message}\n\n💡 Maslahat: Bu xabarga "Reply" qilib javob yozishingiz mumkin.\n\n#ID_${message.id}\n#EMAIL_${data.email}`;
+        const adminId = parseAdminId(adminIdStr);
+        const text = buildNewMessageNotification({ id: message.id, ...data });
         
         console.log(`Bot: Attempting to send message to adminId: ${adminId}`);
         globalForBot.bot.sendMessage(adminId, text, {
@@ -753,8 +708,7 @@ async function startServer() {
     
     // Sum views and likes
     const projects = await prisma.project.findMany({ select: { views: true, likes: true } });
-    const totalProjectViews = projects.reduce((acc, p) => acc + p.views, 0);
-    const totalProjectLikes = projects.reduce((acc, p) => acc + p.likes, 0);
+    const { totalProjectViews, totalProjectLikes } = sumProjectStats(projects);
 
     const totalComments = await prisma.comment.count();
 
@@ -771,11 +725,7 @@ async function startServer() {
 
   app.post('/api/admin/update-credentials', authenticateAdmin, async (req, res) => {
     try {
-      const schema = z.object({
-        email: z.string().email(),
-        password: z.string().min(6).optional().or(z.literal('')),
-      });
-      const { email, password } = schema.parse(req.body);
+      const { email, password } = adminCredentialsSchema.parse(req.body);
       const adminId = (req as any).admin.id;
 
       const updateData: any = { email };
