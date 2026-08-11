@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Save, Loader2 } from 'lucide-react';
 
+const SECRET_FIELDS = ['telegramBotToken', 'telegramAdminId', 'smtpUser', 'smtpPass', 'resendApiKey'];
+
 export default function AdminSettings() {
   const [activeLang, setActiveLang] = useState<'en' | 'uz' | 'ru'>('en');
   const [settings, setSettings] = useState<Record<string, string>>({
@@ -34,8 +36,8 @@ export default function AdminSettings() {
     footerText_ru: 'Все системы работают нормально.',
     telegramBotToken: '',
     telegramAdminId: '',
-    smtpUser: 'ozodbekahmedov12007@gmail.com',
-    smtpPass: 'tvliaxtwevnhakkq',
+    smtpUser: '',
+    smtpPass: '',
     resendApiKey: '',
   });
   const [isLoading, setIsLoading] = useState(true);
@@ -80,13 +82,18 @@ export default function AdminSettings() {
     setIsSaving(true);
     try {
       const token = localStorage.getItem('adminToken');
+      // Credential fields are never returned by the API, so blank values must not
+      // overwrite the stored ones.
+      const payload = Object.fromEntries(
+        Object.entries(settings).filter(([key, value]) => !SECRET_FIELDS.includes(key) || value !== '')
+      );
       const res = await fetch('/api/settings', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify(settings)
+        body: JSON.stringify(payload)
       });
       if (res.ok) {
         alert('Settings saved successfully!');
