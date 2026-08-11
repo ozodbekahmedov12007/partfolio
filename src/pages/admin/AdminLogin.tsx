@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { apiPost } from '../../lib/api';
 
 export default function AdminLogin() {
   const [email, setEmail] = useState('');
@@ -11,20 +12,11 @@ export default function AdminLogin() {
     e.preventDefault();
     setError('');
     try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        localStorage.setItem('adminToken', data.token);
-        navigate('/admin');
-      } else {
-        setError(data.error || 'Login failed');
-      }
+      const { token } = await apiPost<{ token: string }>('/api/auth/login', { email, password });
+      localStorage.setItem('adminToken', token);
+      navigate('/admin');
     } catch (err) {
-      setError('An error occurred');
+      setError((err as Error).message || 'Login failed');
     }
   };
 

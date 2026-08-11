@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { apiGet } from '../../lib/api';
 
 export default function AdminDashboard() {
   const [stats, setStats] = useState({
@@ -13,17 +14,7 @@ export default function AdminDashboard() {
   });
 
   useEffect(() => {
-    const fetchStats = async () => {
-      const token = localStorage.getItem('adminToken');
-      const res = await fetch('/api/analytics', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setStats(data);
-      }
-    };
-    fetchStats();
+    apiGet<typeof stats>('/api/analytics', { auth: true }).then(setStats).catch(console.error);
   }, []);
 
   return (

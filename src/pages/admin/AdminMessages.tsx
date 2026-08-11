@@ -1,44 +1,31 @@
 import React, { useState, useEffect } from 'react';
-import { Mail, Trash2, CheckCircle, Circle } from 'lucide-react';
+import { Mail, Trash2, CheckCircle } from 'lucide-react';
+import AdminPageHeader from '../../components/admin/AdminPageHeader';
+import { apiDelete, apiList, apiPut } from '../../lib/api';
+import { adminDeleteButton, adminTableCard } from '../../lib/styles';
 
 export default function AdminMessages() {
-  const [messages, setMessages] = useState([]);
+  const [messages, setMessages] = useState<any[]>([]);
 
-  const fetchMessages = async () => {
-    const token = localStorage.getItem('adminToken');
-    const res = await fetch('/api/messages', {
-      headers: { 'Authorization': `Bearer ${token}` }
-    });
-    if (res.ok) setMessages(await res.json());
-  };
+  const fetchMessages = async () => setMessages(await apiList<any>('/api/messages', { auth: true }));
 
   useEffect(() => { fetchMessages(); }, []);
 
   const handleMarkRead = async (id: string) => {
-    const token = localStorage.getItem('adminToken');
-    const res = await fetch(`/api/messages/${id}/read`, {
-      method: 'PUT',
-      headers: { 'Authorization': `Bearer ${token}` }
-    });
-    if (res.ok) fetchMessages();
+    await apiPut(`/api/messages/${id}/read`, undefined, { auth: true });
+    fetchMessages();
   };
 
   const handleDelete = async (id: string) => {
-    const token = localStorage.getItem('adminToken');
-    const res = await fetch(`/api/messages/${id}`, {
-      method: 'DELETE',
-      headers: { 'Authorization': `Bearer ${token}` }
-    });
-    if (res.ok) fetchMessages();
+    await apiDelete(`/api/messages/${id}`, { auth: true });
+    fetchMessages();
   };
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <h2 className="text-2xl font-bold text-gray-900">Messages</h2>
-      </div>
+      <AdminPageHeader title="Messages" />
 
-      <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+      <div className={adminTableCard}>
         <div className="divide-y divide-gray-100">
           {messages.map((msg: any) => (
             <div key={msg.id} className={`p-6 transition-colors ${msg.read ? 'bg-white' : 'bg-blue-50/50'}`}>
@@ -59,7 +46,7 @@ export default function AdminMessages() {
                       <CheckCircle size={18} />
                     </button>
                   )}
-                  <button onClick={() => handleDelete(msg.id)} className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors" title="Delete message">
+                  <button onClick={() => handleDelete(msg.id)} className={adminDeleteButton} title="Delete message">
                     <Trash2 size={18} />
                   </button>
                 </div>
