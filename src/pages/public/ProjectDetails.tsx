@@ -1,8 +1,15 @@
-import { useParams, Link } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import React, { useState, useEffect } from 'react';
-import { ChevronLeft, Github, ExternalLink, Terminal, Layers, Heart, MessageSquare, Send } from 'lucide-react';
+import { Github, ExternalLink, Terminal, Layers, Heart, MessageSquare, Send } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
+import BackgroundEffects from '../../components/public/BackgroundEffects';
+import DetailHeader from '../../components/public/DetailHeader';
+import LoadingScreen from '../../components/public/LoadingScreen';
+import { useSettings } from '../../hooks/useSettings';
+import { apiGet, apiPost } from '../../lib/api';
+import { localizedField } from '../../lib/localized';
+import { publicInput, publicTextarea } from '../../lib/styles';
 
 export default function ProjectDetails() {
   const { id } = useParams();
@@ -14,18 +21,14 @@ export default function ProjectDetails() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasLiked, setHasLiked] = useState(false);
 
-  const [settings, setSettings] = useState<Record<string, string>>({});
+  const settings = useSettings();
 
   const fetchProject = () => {
-    fetch(`/api/projects/${id}`)
-      .then(res => res.json())
-      .then(data => setProject(data))
-      .catch(err => console.error(err));
+    apiGet<any>(`/api/projects/${id}`).then(setProject).catch(console.error);
   };
 
   useEffect(() => {
     fetchProject();
-    fetch('/api/settings').then(res => res.json()).then(setSettings).catch(console.error);
     const likedProjects = JSON.parse(localStorage.getItem('liked_projects') || '[]');
     if (likedProjects.includes(id)) {
       setHasLiked(true);
@@ -36,16 +39,15 @@ export default function ProjectDetails() {
     if (isLiking || hasLiked) return;
     setIsLiking(true);
     try {
-      const res = await fetch(`/api/projects/${id}/like`, { method: 'POST' });
-      if (res.ok) {
-        const data = await res.json();
-        setProject((prev: any) => ({ ...prev, likes: data.likes }));
-        
-        const likedProjects = JSON.parse(localStorage.getItem('liked_projects') || '[]');
-        likedProjects.push(id);
-        localStorage.setItem('liked_projects', JSON.stringify(likedProjects));
-        setHasLiked(true);
-      }
+      const data = await apiPost<{ likes: number }>(`/api/projects/${id}/like`);
+      setProject((prev: any) => ({ ...prev, likes: data.likes }));
+
+      const likedProjects = JSON.parse(localStorage.getItem('liked_projects') || '[]');
+      likedProjects.push(id);
+      localStorage.setItem('liked_projects', JSON.stringify(likedProjects));
+      setHasLiked(true);
+    } catch (error) {
+      console.error(error);
     } finally {
       setIsLiking(false);
     }
@@ -56,53 +58,30 @@ export default function ProjectDetails() {
     if (!commentText.trim()) return;
     setIsSubmitting(true);
     try {
-      const res = await fetch(`/api/projects/${id}/comments`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: commentText, author: commentAuthor || 'Anonymous' })
+      await apiPost(`/api/projects/${id}/comments`, {
+        text: commentText,
+        author: commentAuthor || 'Anonymous',
       });
-      if (res.ok) {
-        setCommentText('');
-        setCommentAuthor('');
-        fetchProject(); // Refresh comments
-      }
+      setCommentText('');
+      setCommentAuthor('');
+      fetchProject(); // Refresh comments
+    } catch (error) {
+      console.error(error);
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  if (!project) return (
-    <div className="min-h-screen bg-gray-50 dark:bg-[#030712] flex items-center justify-center text-cyan-600 dark:text-cyan-400 font-mono transition-colors duration-300">
-      <span className="animate-pulse">{t('hero.loading')}</span>
-    </div>
-  );
+  if (!project) return <LoadingScreen label={t('hero.loading')} />;
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-[#030712] text-gray-900 dark:text-gray-300 font-sans selection:bg-cyan-500/30 selection:text-cyan-900 dark:selection:text-cyan-200 transition-colors duration-300">
-      {/* Background Effects */}
-      <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden">
-        {/* Spiral Logo Representation */}
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[800px] opacity-5 dark:opacity-10">
-          <div className="absolute inset-0 rounded-full border-[40px] border-t-cyan-400 border-r-blue-500 border-b-purple-600 border-l-transparent animate-spin-slow blur-[8px]" />
-          <div className="absolute inset-8 rounded-full border-[30px] border-t-transparent border-r-cyan-400 border-b-blue-500 border-l-purple-600 animate-spin-reverse-slow blur-[6px]" />
-          <div className="absolute inset-16 rounded-full border-[20px] border-t-purple-600 border-r-transparent border-b-cyan-400 border-l-blue-500 animate-spin-slow blur-[4px]" />
-        </div>
+      <BackgroundEffects
+        spiral
+        glows={['absolute top-[-20%] left-[-10%] w-[50%] h-[50%] rounded-full bg-blue-400/10 dark:bg-blue-900/10 blur-[60px]']}
+      />
 
-        <div className="absolute top-[-20%] left-[-10%] w-[50%] h-[50%] rounded-full bg-blue-400/10 dark:bg-blue-900/10 blur-[60px]" />
-        <div className="absolute inset-0 bg-[url('https://grainy-gradients.vercel.app/noise.svg')] opacity-5 dark:opacity-20 mix-blend-overlay" />
-      </div>
-
-      {/* Navigation */}
-      <header className="fixed w-full top-0 z-50 bg-white/80 dark:bg-[#030712]/80 backdrop-blur-xl border-b border-gray-200 dark:border-white/5 transition-colors duration-300">
-        <div className="max-w-7xl mx-auto px-6 h-20 flex justify-between items-center">
-          <Link to="/" className="flex items-center gap-2 text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors font-medium">
-            <ChevronLeft size={20} /> {t('projects.back')}
-          </Link>
-          <div className="flex items-center gap-2 text-gray-900 dark:text-white font-bold tracking-tighter">
-            <Terminal size={16} className="text-cyan-600 dark:text-cyan-400" /> {settings.heroName ? `${settings.heroName.toLowerCase()}.dev` : 'portfolio.dev'}
-          </div>
-        </div>
-      </header>
+      <DetailHeader settings={settings} backLabel={t('projects.back')} />
 
       <main className="pt-32 pb-24 px-6 relative z-10">
         <motion.div 
@@ -115,7 +94,7 @@ export default function ProjectDetails() {
               <Layers size={14} className="text-cyan-600 dark:text-cyan-400" /> Project ID: {project.id.split('-')[0]}
             </div>
             <h1 className="text-4xl md:text-6xl font-extrabold tracking-tight text-gray-900 dark:text-white mb-6">
-              {project[`title_${i18n.language}`] || project.title}
+              {localizedField(project, 'title', i18n.language)}
             </h1>
             
             <div className="flex flex-wrap gap-3 mb-10">
@@ -145,7 +124,7 @@ export default function ProjectDetails() {
               <Terminal size={24} className="text-purple-600 dark:text-purple-400" /> {t('projects.overview')}
             </h2>
             <p className="text-gray-600 dark:text-gray-400 text-lg leading-relaxed whitespace-pre-wrap mb-10">
-              {project[`description_${i18n.language}`] || project.description}
+              {localizedField(project, 'description', i18n.language)}
             </p>
 
             <div className="flex flex-wrap gap-4 pt-8 border-t border-gray-200 dark:border-white/10">
@@ -201,7 +180,7 @@ export default function ProjectDetails() {
                   value={commentAuthor}
                   onChange={(e) => setCommentAuthor(e.target.value)}
                   placeholder={t('projects.namePlaceholder')}
-                  className="w-full px-4 py-3 rounded-xl bg-gray-50 dark:bg-white/5 border border-gray-200 dark:border-white/10 text-gray-900 dark:text-white focus:ring-2 focus:ring-cyan-500 focus:border-transparent outline-none transition-all"
+                  className={publicInput}
                 />
               </div>
               <textarea
@@ -210,7 +189,7 @@ export default function ProjectDetails() {
                 value={commentText}
                 onChange={(e) => setCommentText(e.target.value)}
                 placeholder={t('projects.commentPlaceholder')}
-                className="w-full px-4 py-3 rounded-xl bg-gray-50 dark:bg-white/5 border border-gray-200 dark:border-white/10 text-gray-900 dark:text-white focus:ring-2 focus:ring-cyan-500 focus:border-transparent outline-none transition-all resize-none"
+                className={publicTextarea}
               />
               <button
                 type="submit"

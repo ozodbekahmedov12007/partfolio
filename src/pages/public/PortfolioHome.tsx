@@ -3,6 +3,13 @@ import { Link } from 'react-router-dom';
 import { Github, ExternalLink, Mail, Send, ChevronRight, Terminal, Code2, Database, Cpu, Layers, Heart, MessageSquare, Instagram, Linkedin, Twitter, Lock, Moon, Sun, Globe } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
+import BackgroundEffects from '../../components/public/BackgroundEffects';
+import { SiteWordmark } from '../../components/public/DetailHeader';
+import { useSettings } from '../../hooks/useSettings';
+import { apiList, apiPost } from '../../lib/api';
+import { localizedField, localizedSetting, siteName } from '../../lib/localized';
+import { applyTheme, getStoredTheme, type Theme } from '../../lib/theme';
+import { publicInput, publicTextarea } from '../../lib/styles';
 
 export default function PortfolioHome() {
   const { t, i18n } = useTranslation();
@@ -10,19 +17,14 @@ export default function PortfolioHome() {
   const [skills, setSkills] = useState([]);
   const [socials, setSocials] = useState([]);
   const [articles, setArticles] = useState([]);
-  const [settings, setSettings] = useState<Record<string, string>>({});
+  const settings = useSettings();
   const [contactForm, setContactForm] = useState({ name: '', email: '', message: '' });
   const [contactStatus, setContactStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
-  const [theme, setTheme] = useState(localStorage.getItem('theme') || 'dark');
+  const [theme, setTheme] = useState<Theme>(getStoredTheme);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
 
   useEffect(() => {
-    if (theme === 'dark') {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
-    localStorage.setItem('theme', theme);
+    applyTheme(theme);
   }, [theme]);
 
   const toggleTheme = () => {
@@ -36,55 +38,39 @@ export default function PortfolioHome() {
   };
 
   useEffect(() => {
-    fetch('/api/projects').then(res => res.json()).then(setProjects).catch(console.error);
-    fetch('/api/skills').then(res => res.json()).then(setSkills).catch(console.error);
-    fetch('/api/socials').then(res => res.json()).then(setSocials).catch(console.error);
-    fetch('/api/articles').then(res => res.json()).then(setArticles).catch(console.error);
-    fetch('/api/settings').then(res => res.json()).then(setSettings).catch(console.error);
+    apiList<any>('/api/projects').then(setProjects);
+    apiList<any>('/api/skills').then(setSkills);
+    apiList<any>('/api/socials').then(setSocials);
+    apiList<any>('/api/articles').then(setArticles);
   }, []);
 
   const handleContactSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setContactStatus('submitting');
     try {
-      const res = await fetch('/api/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(contactForm),
-      });
-      if (res.ok) {
-        setContactStatus('success');
-        setContactForm({ name: '', email: '', message: '' });
-        setTimeout(() => setContactStatus('idle'), 3000);
-      } else {
-        setContactStatus('error');
-      }
+      await apiPost('/api/messages', contactForm);
+      setContactStatus('success');
+      setContactForm({ name: '', email: '', message: '' });
+      setTimeout(() => setContactStatus('idle'), 3000);
     } catch (err) {
       setContactStatus('error');
     }
   };
 
-  const getLocalizedSetting = (key: string, fallback: string) => {
-    const localizedKey = `${key}_${i18n.language}`;
-    return settings[localizedKey] || settings[key] || fallback;
-  };
+  const getLocalizedSetting = (key: string, fallback: string) =>
+    localizedSetting(settings, key, i18n.language, fallback);
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-[#030712] text-gray-900 dark:text-gray-300 font-sans selection:bg-cyan-500/30 selection:text-cyan-900 dark:selection:text-cyan-200 overflow-hidden transition-colors duration-300">
-      {/* Background Effects */}
-      <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden">
-        {/* Spiral Logo Representation */}
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[800px] opacity-10 dark:opacity-20">
-          <div className="absolute inset-0 rounded-full border-[40px] border-t-cyan-400 border-r-blue-500 border-b-purple-600 border-l-transparent animate-spin-slow blur-[8px]" />
-          <div className="absolute inset-8 rounded-full border-[30px] border-t-transparent border-r-cyan-400 border-b-blue-500 border-l-purple-600 animate-spin-reverse-slow blur-[6px]" />
-          <div className="absolute inset-16 rounded-full border-[20px] border-t-purple-600 border-r-transparent border-b-cyan-400 border-l-blue-500 animate-spin-slow blur-[4px]" />
-        </div>
-        
-        <div className="absolute top-[-20%] left-[-10%] w-[50%] h-[50%] rounded-full bg-blue-400/20 dark:bg-blue-900/20 blur-[60px]" />
-        <div className="absolute bottom-[-20%] right-[-10%] w-[50%] h-[50%] rounded-full bg-purple-400/20 dark:bg-purple-900/20 blur-[60px]" />
-        <div className="absolute top-[40%] left-[40%] w-[20%] h-[20%] rounded-full bg-cyan-400/10 dark:bg-cyan-600/10 blur-[50px]" />
-        <div className="absolute inset-0 bg-[url('https://grainy-gradients.vercel.app/noise.svg')] opacity-5 dark:opacity-20 mix-blend-overlay" />
-      </div>
+      <BackgroundEffects
+        spiral
+        spiralOpacity="opacity-10 dark:opacity-20"
+        glows={[
+          'absolute top-[-20%] left-[-10%] w-[50%] h-[50%] rounded-full bg-blue-400/20 dark:bg-blue-900/20 blur-[60px]',
+          'absolute bottom-[-20%] right-[-10%] w-[50%] h-[50%] rounded-full bg-purple-400/20 dark:bg-purple-900/20 blur-[60px]',
+          'absolute top-[40%] left-[40%] w-[20%] h-[20%] rounded-full bg-cyan-400/10 dark:bg-cyan-600/10 blur-[50px]',
+        ]}
+      />
 
       {/* Navigation */}
       <header className="fixed w-full top-0 z-50 bg-white/80 dark:bg-[#030712]/80 backdrop-blur-xl border-b border-gray-200 dark:border-white/5 transition-colors duration-300">
@@ -98,7 +84,7 @@ export default function PortfolioHome() {
               <Terminal size={18} />
             </div>
             <span className="text-transparent bg-clip-text bg-gradient-to-r from-gray-900 to-gray-600 dark:from-white dark:to-gray-400">
-              {settings.heroName ? `${settings.heroName.toLowerCase()}.dev` : 'portfolio.dev'}
+              {siteName(settings)}
             </span>
           </motion.div>
           <div className="flex items-center gap-6">
@@ -350,7 +336,7 @@ export default function PortfolioHome() {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
               {Array.from(new Set(skills.map((s: any) => s.category))).map((category: any, idx) => {
                 const categorySkills = skills.filter((s: any) => s.category === category);
-                const localizedCategory = categorySkills[0][`category_${i18n.language}`] || category;
+                const localizedCategory = localizedField(categorySkills[0], 'category', i18n.language) || category;
                 const icon = category.toLowerCase() === 'frontend' ? <Code2 className="text-cyan-600 dark:text-cyan-400" size={24} /> :
                              category.toLowerCase() === 'backend' ? <Database className="text-purple-600 dark:text-purple-400" size={24} /> :
                              <Cpu className="text-blue-600 dark:text-blue-400" size={24} />;
@@ -472,12 +458,12 @@ export default function PortfolioHome() {
                     <div className="p-8 flex flex-col flex-1 relative z-20 -mt-12">
                       <div className="bg-white dark:bg-[#0f172a] p-4 rounded-xl border border-gray-200 dark:border-white/10 shadow-xl mb-4 inline-block self-start">
                         <h3 className="text-xl font-bold text-gray-900 dark:text-white">
-                          {project[`title_${i18n.language}`] || project.title}
+                          {localizedField(project, 'title', i18n.language)}
                         </h3>
                       </div>
                       
                       <p className="text-gray-600 dark:text-gray-400 mb-6 line-clamp-3 leading-relaxed flex-1 text-sm">
-                        {project[`description_${i18n.language}`] || project.description}
+                        {localizedField(project, 'description', i18n.language)}
                       </p>
                       
                       <div className="flex flex-wrap gap-2 mb-6">
@@ -549,10 +535,10 @@ export default function PortfolioHome() {
                       <span className="flex items-center gap-1"><Terminal size={14} /> {article.views} {t('articles.views')}</span>
                     </div>
                     <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-4 group-hover:text-cyan-600 dark:group-hover:text-cyan-400 transition-colors">
-                      {article[`title_${i18n.language}`] || article.title}
+                      {localizedField(article, 'title', i18n.language)}
                     </h3>
                     <p className="text-gray-600 dark:text-gray-400 mb-8 line-clamp-3 leading-relaxed flex-1 text-sm">
-                      {(article[`content_${i18n.language}`] || article.content).replace(/[#*`_]/g, '').substring(0, 150)}...
+                      {localizedField(article, 'content', i18n.language).replace(/[#*`_]/g, '').substring(0, 150)}...
                     </p>
                     <Link to={`/article/${article.id}`} className="text-sm font-medium text-cyan-600 dark:text-cyan-400 hover:text-cyan-500 dark:hover:text-cyan-300 flex items-center gap-1 transition-colors mt-auto w-max">
                       {t('articles.readArticle')} <ChevronRight size={16} />
@@ -588,7 +574,7 @@ export default function PortfolioHome() {
                       required
                       value={contactForm.name}
                       onChange={e => setContactForm({...contactForm, name: e.target.value})}
-                      className="w-full px-4 py-3 rounded-xl bg-gray-50 dark:bg-white/5 border border-gray-200 dark:border-white/10 text-gray-900 dark:text-white focus:ring-2 focus:ring-cyan-500 focus:border-transparent outline-none transition-all text-sm"
+                      className={`${publicInput} text-sm`}
                       placeholder={t('contact.namePlaceholder')}
                     />
                   </div>
@@ -600,7 +586,7 @@ export default function PortfolioHome() {
                       required
                       value={contactForm.email}
                       onChange={e => setContactForm({...contactForm, email: e.target.value})}
-                      className="w-full px-4 py-3 rounded-xl bg-gray-50 dark:bg-white/5 border border-gray-200 dark:border-white/10 text-gray-900 dark:text-white focus:ring-2 focus:ring-cyan-500 focus:border-transparent outline-none transition-all text-sm"
+                      className={`${publicInput} text-sm`}
                       placeholder={t('contact.emailPlaceholder')}
                     />
                   </div>
@@ -613,7 +599,7 @@ export default function PortfolioHome() {
                     rows={5}
                     value={contactForm.message}
                     onChange={e => setContactForm({...contactForm, message: e.target.value})}
-                    className="w-full px-4 py-3 rounded-xl bg-gray-50 dark:bg-white/5 border border-gray-200 dark:border-white/10 text-gray-900 dark:text-white focus:ring-2 focus:ring-cyan-500 focus:border-transparent outline-none transition-all resize-none text-sm"
+                    className={`${publicTextarea} text-sm`}
                     placeholder={t('contact.messagePlaceholder')}
                   />
                 </div>
@@ -638,9 +624,7 @@ export default function PortfolioHome() {
       {/* Footer */}
       <footer className="border-t border-gray-200 dark:border-white/5 bg-gray-50 dark:bg-[#030712] py-8 relative z-10 transition-colors duration-300">
         <div className="max-w-7xl mx-auto px-6 flex flex-col md:flex-row justify-between items-center gap-6">
-          <div className="flex items-center gap-2 text-gray-900 dark:text-white font-bold tracking-tighter">
-            <Terminal size={16} className="text-cyan-600 dark:text-cyan-400" /> {settings.heroName ? `${settings.heroName.toLowerCase()}.dev` : 'portfolio.dev'}
-          </div>
+          <SiteWordmark settings={settings} />
           
           <div className="flex items-center gap-6">
             <p className="text-sm text-gray-500 font-mono">

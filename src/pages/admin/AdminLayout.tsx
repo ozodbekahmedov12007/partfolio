@@ -1,6 +1,21 @@
 import { Outlet, Navigate, Link, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { LayoutDashboard, LogOut, FolderKanban, FileText, MessageSquare, Code2, Link as LinkIcon, Settings } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import { apiGet, apiPost, getAdminToken } from '../../lib/api';
+
+const NAV_ITEMS: { to: string; icon: LucideIcon; label: string }[] = [
+  { to: '/admin', icon: LayoutDashboard, label: 'Dashboard' },
+  { to: '/admin/projects', icon: FolderKanban, label: 'Projects' },
+  { to: '/admin/skills', icon: Code2, label: 'Skills' },
+  { to: '/admin/socials', icon: LinkIcon, label: 'Social Links' },
+  { to: '/admin/articles', icon: FileText, label: 'Articles' },
+  { to: '/admin/messages', icon: MessageSquare, label: 'Messages' },
+  { to: '/admin/settings', icon: Settings, label: 'Settings' },
+];
+
+const navLinkClass =
+  'flex items-center gap-3 px-4 py-3 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800 transition-colors';
 
 export default function AdminLayout() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
@@ -8,16 +23,13 @@ export default function AdminLayout() {
 
   useEffect(() => {
     const checkAuth = async () => {
-      const token = localStorage.getItem('adminToken');
-      if (!token) {
+      if (!getAdminToken()) {
         setIsAuthenticated(false);
         return;
       }
       try {
-        const res = await fetch('/api/auth/me', {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        setIsAuthenticated(res.ok);
+        await apiGet('/api/auth/me', { auth: true });
+        setIsAuthenticated(true);
       } catch {
         setIsAuthenticated(false);
       }
@@ -26,7 +38,7 @@ export default function AdminLayout() {
   }, []);
 
   const handleLogout = async () => {
-    await fetch('/api/auth/logout', { method: 'POST' });
+    await apiPost('/api/auth/logout').catch(() => undefined);
     localStorage.removeItem('adminToken');
     navigate('/admin/login');
   };
@@ -42,27 +54,11 @@ export default function AdminLayout() {
           <h2 className="text-2xl font-bold">Admin Panel</h2>
         </div>
         <nav className="flex-1 px-4 space-y-2">
-          <Link to="/admin" className="flex items-center gap-3 px-4 py-3 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800 transition-colors">
-            <LayoutDashboard size={20} /> Dashboard
-          </Link>
-          <Link to="/admin/projects" className="flex items-center gap-3 px-4 py-3 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800 transition-colors">
-            <FolderKanban size={20} /> Projects
-          </Link>
-          <Link to="/admin/skills" className="flex items-center gap-3 px-4 py-3 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800 transition-colors">
-            <Code2 size={20} /> Skills
-          </Link>
-          <Link to="/admin/socials" className="flex items-center gap-3 px-4 py-3 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800 transition-colors">
-            <LinkIcon size={20} /> Social Links
-          </Link>
-          <Link to="/admin/articles" className="flex items-center gap-3 px-4 py-3 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800 transition-colors">
-            <FileText size={20} /> Articles
-          </Link>
-          <Link to="/admin/messages" className="flex items-center gap-3 px-4 py-3 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800 transition-colors">
-            <MessageSquare size={20} /> Messages
-          </Link>
-          <Link to="/admin/settings" className="flex items-center gap-3 px-4 py-3 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800 transition-colors">
-            <Settings size={20} /> Settings
-          </Link>
+          {NAV_ITEMS.map(({ to, icon: Icon, label }) => (
+            <Link key={to} to={to} className={navLinkClass}>
+              <Icon size={20} /> {label}
+            </Link>
+          ))}
         </nav>
         <div className="p-4 border-t border-gray-800">
           <button onClick={handleLogout} className="flex items-center gap-3 px-4 py-2 w-full text-left text-gray-400 hover:text-white transition-colors">

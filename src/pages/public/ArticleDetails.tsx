@@ -1,52 +1,36 @@
-import { useParams, Link } from 'react-router-dom';
-import React, { useState, useEffect } from 'react';
-import { ChevronLeft, Terminal, Calendar, Eye, Share2 } from 'lucide-react';
+import { Link, useParams } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { Calendar, Eye, Share2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
+import BackgroundEffects from '../../components/public/BackgroundEffects';
+import DetailHeader from '../../components/public/DetailHeader';
+import LoadingScreen from '../../components/public/LoadingScreen';
+import { useSettings } from '../../hooks/useSettings';
+import { apiGet } from '../../lib/api';
+import { localizedField } from '../../lib/localized';
 
 export default function ArticleDetails() {
   const { id } = useParams();
   const { t, i18n } = useTranslation();
   const [article, setArticle] = useState<any>(null);
-  const [settings, setSettings] = useState<Record<string, string>>({});
+  const settings = useSettings();
 
   useEffect(() => {
-    fetch(`/api/articles/${id}`)
-      .then(res => res.json())
-      .then(data => setArticle(data))
-      .catch(err => console.error(err));
-    fetch('/api/settings').then(res => res.json()).then(setSettings).catch(console.error);
+    apiGet<any>(`/api/articles/${id}`).then(setArticle).catch(console.error);
   }, [id]);
 
-  if (!article) return (
-    <div className="min-h-screen bg-gray-50 dark:bg-[#030712] flex items-center justify-center text-cyan-600 dark:text-cyan-400 font-mono">
-      <span className="animate-pulse">{t('articles.loading')}</span>
-    </div>
-  );
+  if (!article) return <LoadingScreen label={t('articles.loading')} />;
 
-  const title = article[`title_${i18n.language}`] || article.title;
-  const content = article[`content_${i18n.language}`] || article.content;
+  const title = localizedField(article, 'title', i18n.language);
+  const content = localizedField(article, 'content', i18n.language);
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-[#030712] text-gray-900 dark:text-gray-300 font-sans selection:bg-cyan-500/30 selection:text-cyan-900 dark:selection:text-cyan-200">
-      {/* Background Effects */}
-      <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden">
-        <div className="absolute top-[-20%] left-[-10%] w-[50%] h-[50%] rounded-full bg-purple-400/10 dark:bg-purple-900/10 blur-[60px]" />
-        <div className="absolute inset-0 bg-[url('https://grainy-gradients.vercel.app/noise.svg')] opacity-5 dark:opacity-20 mix-blend-overlay" />
-      </div>
+      <BackgroundEffects glows={['absolute top-[-20%] left-[-10%] w-[50%] h-[50%] rounded-full bg-purple-400/10 dark:bg-purple-900/10 blur-[60px]']} />
 
-      {/* Navigation */}
-      <header className="fixed w-full top-0 z-50 bg-white/80 dark:bg-[#030712]/80 backdrop-blur-xl border-b border-gray-200 dark:border-white/5">
-        <div className="max-w-7xl mx-auto px-6 h-20 flex justify-between items-center">
-          <Link to="/" className="flex items-center gap-2 text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors font-medium">
-            <ChevronLeft size={20} /> {t('projects.back')}
-          </Link>
-          <div className="flex items-center gap-2 text-gray-900 dark:text-white font-bold tracking-tighter">
-            <Terminal size={16} className="text-cyan-600 dark:text-cyan-400" /> {settings.heroName ? `${settings.heroName.toLowerCase()}.dev` : 'portfolio.dev'}
-          </div>
-        </div>
-      </header>
+      <DetailHeader settings={settings} backLabel={t('projects.back')} />
 
       <main className="pt-32 pb-24 px-6 relative z-10">
         <motion.article 

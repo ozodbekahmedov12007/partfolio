@@ -5,7 +5,6 @@ import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import cookieParser from 'cookie-parser';
-import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
@@ -13,17 +12,12 @@ import { fileURLToPath } from 'url';
 import TelegramBot from 'node-telegram-bot-api';
 import nodemailer from 'nodemailer';
 import { Resend } from 'resend';
+import { getSetting, prisma } from './server/lib/prisma';
+import { route } from './server/lib/http';
+import { localizedText, optionalText, optionalUrl } from './server/lib/schemas';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-const globalForPrisma = globalThis as unknown as {
-  prisma: PrismaClient | undefined
-}
-
-const prisma = globalForPrisma.prisma ?? new PrismaClient()
-
-if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma
 
 const globalForBot = globalThis as unknown as {
   bot: TelegramBot | undefined
@@ -84,15 +78,6 @@ async function sendEmailReply(to: string, text: string) {
 }
 
 const replyingTo: Record<number, { messageId: string, email: string }> = {}; // chatId -> { messageId, email }
-
-async function getSetting(key: string, defaultValue: string): Promise<string> {
-  try {
-    const setting = await prisma.setting.findUnique({ where: { key } });
-    return setting?.value || defaultValue;
-  } catch {
-    return defaultValue;
-  }
-}
 
 async function initTelegramBot() {
   const TELEGRAM_BOT_TOKEN = await getSetting('telegramBotToken', '8231514153:AAHCQ4nvvEjl4ssGAl04n9aUEFhPzYjGfTY');
@@ -355,37 +340,30 @@ async function startServer() {
   };
 
   // Auth Routes
-  app.post('/api/auth/login', async (req, res) => {
-    try {
-      const schema = z.object({
-        email: z.string().email(),
-        password: z.string().min(6),
-      });
-      let { email, password } = schema.parse(req.body);
-      email = email.trim().toLowerCase();
+  app.post('/api/auth/login', route('Internal server error', async (req, res) => {
+    const schema = z.object({
+      email: z.string().email(),
+      password: z.string().min(6),
+    });
+    let { email, password } = schema.parse(req.body);
+    email = email.trim().toLowerCase();
 
-      const admin = await prisma.admin.findUnique({ where: { email } });
-      if (!admin) {
-        console.log(`Login failed: Admin not found for ${email}`);
-        return res.status(401).json({ error: 'Invalid credentials' });
-      }
-
-      const isMatch = await bcrypt.compare(password, admin.password);
-      if (!isMatch) {
-        console.log(`Login failed: Password mismatch for ${email}`);
-        return res.status(401).json({ error: 'Invalid credentials' });
-      }
-
-      const token = jwt.sign({ id: admin.id, email: admin.email }, JWT_SECRET, { expiresIn: '1d' });
-      res.cookie('token', token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict' });
-      res.json({ message: 'Logged in successfully', token });
-    } catch (error: any) {
-      if (error instanceof z.ZodError) {
-        return res.status(400).json({ error: (error as any).errors });
-      }
-      res.status(500).json({ error: 'Internal server error' });
+    const admin = await prisma.admin.findUnique({ where: { email } });
+    if (!admin) {
+      console.log(`Login failed: Admin not found for ${email}`);
+      return res.status(401).json({ error: 'Invalid credentials' });
     }
-  });
+
+    const isMatch = await bcrypt.compare(password, admin.password);
+    if (!isMatch) {
+      console.log(`Login failed: Password mismatch for ${email}`);
+      return res.status(401).json({ error: 'Invalid credentials' });
+    }
+
+    const token = jwt.sign({ id: admin.id, email: admin.email }, JWT_SECRET, { expiresIn: '1d' });
+    res.cookie('token', token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict' });
+    res.json({ message: 'Logged in successfully', token });
+  }));
 
   app.post('/api/auth/logout', (req, res) => {
     res.clearCookie('token');
@@ -406,90 +384,77 @@ async function startServer() {
     res.json(projects.map(p => ({ ...p, techStack: JSON.parse(p.techStack) })));
   });
 
-  app.get('/api/projects/:id', async (req, res) => {
-    try {
-      const project = await prisma.project.findUnique({
-        where: { id: req.params.id },
-        include: { comments: { orderBy: { createdAt: 'desc' } } }
-      });
-      if (!project) return res.status(404).json({ error: 'Not found' });
-      res.json({ ...project, techStack: JSON.parse(project.techStack) });
-    } catch (e) {
-      res.status(500).json({ error: 'Error fetching project' });
-    }
-  });
+  app.get('/api/projects/:id', route('Error fetching project', async (req, res) => {
+    const project = await prisma.project.findUnique({
+      where: { id: req.params.id },
+      include: { comments: { orderBy: { createdAt: 'desc' } } }
+    });
+    if (!project) return res.status(404).json({ error: 'Not found' });
+    res.json({ ...project, techStack: JSON.parse(project.techStack) });
+  }));
 
-  app.post('/api/projects/:id/like', async (req, res) => {
-    try {
-      const project = await prisma.project.update({
-        where: { id: req.params.id },
-        data: { likes: { increment: 1 } },
-      });
-      res.json({ likes: project.likes });
-    } catch (e) {
-      res.status(500).json({ error: 'Error liking project' });
-    }
-  });
+  app.post('/api/projects/:id/like', route('Error liking project', async (req, res) => {
+    const project = await prisma.project.update({
+      where: { id: req.params.id },
+      data: { likes: { increment: 1 } },
+    });
+    res.json({ likes: project.likes });
+  }));
 
-  app.post('/api/projects/:id/comments', async (req, res) => {
-    try {
-      const schema = z.object({
-        text: z.string().min(1),
-        author: z.string().optional().default('Anonymous'),
-      });
-      const data = schema.parse(req.body);
-      const comment = await prisma.comment.create({
-        data: {
-          text: data.text,
-          author: data.author || 'Anonymous',
-          projectId: req.params.id
-        }
-      });
-      res.status(201).json(comment);
-    } catch (e) {
-      res.status(500).json({ error: 'Error adding comment' });
-    }
-  });
-
-  app.post('/api/projects', authenticateAdmin, async (req, res) => {
-    try {
-      const schema = z.object({
-        title: z.string().min(1),
-        title_uz: z.string().optional().or(z.literal('')),
-        title_ru: z.string().optional().or(z.literal('')),
-        description: z.string().min(1),
-        description_uz: z.string().optional().or(z.literal('')),
-        description_ru: z.string().optional().or(z.literal('')),
-        techStack: z.array(z.string()),
-        githubLink: z.string().url().optional().or(z.literal('')),
-        liveLink: z.string().url().optional().or(z.literal('')),
-        imageUrl: z.string().optional().or(z.literal('')),
-      });
-      const data = schema.parse(req.body);
-
-      const project = await prisma.project.create({
-        data: {
-          ...data,
-          techStack: JSON.stringify(data.techStack),
-        },
-      });
-      res.status(201).json({ ...project, techStack: JSON.parse(project.techStack) });
-    } catch (error: any) {
-      if (error instanceof z.ZodError) {
-        return res.status(400).json({ error: (error as any).errors });
+  app.post('/api/projects/:id/comments', route('Error adding comment', async (req, res) => {
+    const schema = z.object({
+      text: z.string().min(1),
+      author: z.string().optional().default('Anonymous'),
+    });
+    const data = schema.parse(req.body);
+    const comment = await prisma.comment.create({
+      data: {
+        text: data.text,
+        author: data.author || 'Anonymous',
+        projectId: req.params.id
       }
-      res.status(500).json({ error: 'Internal server error' });
-    }
+    });
+    res.status(201).json(comment);
+  }));
+
+  const projectSchema = z.object({
+    ...localizedText('title'),
+    ...localizedText('description'),
+    techStack: z.array(z.string()),
+    githubLink: optionalUrl,
+    liveLink: optionalUrl,
+    imageUrl: optionalText,
   });
 
-  app.delete('/api/projects/:id', authenticateAdmin, async (req, res) => {
-    try {
-      await prisma.project.delete({ where: { id: req.params.id } });
-      res.json({ message: 'Project deleted' });
-    } catch (error) {
-      res.status(500).json({ error: 'Failed to delete project' });
-    }
-  });
+  app.post('/api/projects', authenticateAdmin, route('Internal server error', async (req, res) => {
+    const data = projectSchema.parse(req.body);
+
+    const project = await prisma.project.create({
+      data: {
+        ...data,
+        techStack: JSON.stringify(data.techStack),
+      },
+    });
+    res.status(201).json({ ...project, techStack: JSON.parse(project.techStack) });
+  }));
+
+  app.put('/api/projects/:id', authenticateAdmin, route('Internal server error', async (req, res) => {
+    const data = projectSchema.parse(req.body);
+
+    const project = await prisma.project.update({
+      where: { id: req.params.id },
+      data: {
+        ...data,
+        techStack: JSON.stringify(data.techStack),
+      },
+    });
+    res.json({ ...project, techStack: JSON.parse(project.techStack) });
+  }));
+
+  app.delete('/api/projects/:id', authenticateAdmin, route('Failed to delete project', async (req, res) => {
+    await prisma.project.delete({ where: { id: req.params.id } });
+    res.json({ message: 'Project deleted' });
+  }));
 
   // Skills Routes
   app.get('/api/skills', async (req, res) => {
@@ -497,82 +462,59 @@ async function startServer() {
     res.json(skills);
   });
 
-  app.post('/api/skills', authenticateAdmin, async (req, res) => {
-    try {
-      const schema = z.object({
-        name: z.string().min(1),
-        category: z.string().min(1),
-        category_uz: z.string().optional().or(z.literal('')),
-        category_ru: z.string().optional().or(z.literal('')),
-        percentage: z.number().min(0).max(100).optional().default(80),
-      });
-      const data = schema.parse(req.body);
-      const skill = await prisma.skill.create({ data });
-      res.status(201).json(skill);
-    } catch (e) {
-      res.status(500).json({ error: 'Error creating skill' });
-    }
-  });
+  app.post('/api/skills', authenticateAdmin, route('Error creating skill', async (req, res) => {
+    const schema = z.object({
+      name: z.string().min(1),
+      ...localizedText('category'),
+      percentage: z.number().min(0).max(100).optional().default(80),
+    });
+    const data = schema.parse(req.body);
+    const skill = await prisma.skill.create({ data });
+    res.status(201).json(skill);
+  }));
 
-  app.delete('/api/skills/:id', authenticateAdmin, async (req, res) => {
-    try {
-      await prisma.skill.delete({ where: { id: req.params.id } });
-      res.json({ message: 'Skill deleted' });
-    } catch (e) {
-      res.status(500).json({ error: 'Error deleting skill' });
-    }
-  });
+  app.delete('/api/skills/:id', authenticateAdmin, route('Error deleting skill', async (req, res) => {
+    await prisma.skill.delete({ where: { id: req.params.id } });
+    res.json({ message: 'Skill deleted' });
+  }));
 
   // Settings Routes
-  app.get('/api/settings', async (req, res) => {
-    try {
-      const settings = await prisma.setting.findMany();
-      const settingsMap = settings.reduce((acc, setting) => {
-        acc[setting.key] = setting.value;
-        return acc;
-      }, {} as Record<string, string>);
-      res.json(settingsMap);
-    } catch (e) {
-      res.status(500).json({ error: 'Error fetching settings' });
-    }
-  });
+  app.get('/api/settings', route('Error fetching settings', async (req, res) => {
+    const settings = await prisma.setting.findMany();
+    const settingsMap = settings.reduce((acc, setting) => {
+      acc[setting.key] = setting.value;
+      return acc;
+    }, {} as Record<string, string>);
+    res.json(settingsMap);
+  }));
 
-  app.post('/api/settings', authenticateAdmin, async (req, res) => {
-    try {
-      const settings = req.body; // Expecting an object of key-value pairs
-      
-      // Update each setting
-      for (const [key, value] of Object.entries(settings)) {
-        if (typeof value === 'string') {
-          await prisma.setting.upsert({
-            where: { key },
-            update: { value },
-            create: { key, value }
-          });
-        }
-      }
-      res.json({ message: 'Settings updated successfully' });
-    } catch (e) {
-      res.status(500).json({ error: 'Error updating settings' });
-    }
-  });
+  app.post('/api/settings', authenticateAdmin, route('Error updating settings', async (req, res) => {
+    const settings = req.body; // Expecting an object of key-value pairs
 
-  app.post('/api/test-bot', authenticateAdmin, async (req, res) => {
-    try {
-      if (!globalForBot.bot) {
-        return res.status(400).json({ error: 'Telegram bot sozlangan emas.' });
+    // Update each setting
+    for (const [key, value] of Object.entries(settings)) {
+      if (typeof value === 'string') {
+        await prisma.setting.upsert({
+          where: { key },
+          update: { value },
+          create: { key, value }
+        });
       }
-      
-      const adminIdStr = await getSetting('telegramAdminId', '5976393074');
-      const adminId = parseInt(adminIdStr);
-      
-      await globalForBot.bot.sendMessage(adminId, "🔔 Bu sinov xabari! Telegram botingiz muvaffaqiyatli ishlamoqda.");
-      res.json({ success: true, message: 'Sinov xabari yuborildi!' });
-    } catch (error: any) {
-      console.error('Test bot error:', error);
-      res.status(500).json({ error: `Xatolik: ${error.message}` });
     }
-  });
+    res.json({ message: 'Settings updated successfully' });
+  }));
+
+  app.post('/api/test-bot', authenticateAdmin, route('Telegram sinov xabarini yuborishda xatolik', async (req, res) => {
+    if (!globalForBot.bot) {
+      return res.status(400).json({ error: 'Telegram bot sozlangan emas.' });
+    }
+
+    const adminIdStr = await getSetting('telegramAdminId', '5976393074');
+    const adminId = parseInt(adminIdStr);
+
+    await globalForBot.bot.sendMessage(adminId, "🔔 Bu sinov xabari! Telegram botingiz muvaffaqiyatli ishlamoqda.");
+    res.json({ success: true, message: 'Sinov xabari yuborildi!' });
+  }));
 
   // Social Links Routes
   app.get('/api/socials', async (req, res) => {
@@ -580,28 +522,20 @@ async function startServer() {
     res.json(socials);
   });
 
-  app.post('/api/socials', authenticateAdmin, async (req, res) => {
-    try {
-      const schema = z.object({
-        platform: z.string().min(1),
-        url: z.string().url(),
-      });
-      const data = schema.parse(req.body);
-      const social = await prisma.socialLink.create({ data });
-      res.status(201).json(social);
-    } catch (e) {
-      res.status(500).json({ error: 'Error creating social link' });
-    }
-  });
+  app.post('/api/socials', authenticateAdmin, route('Error creating social link', async (req, res) => {
+    const schema = z.object({
+      platform: z.string().min(1),
+      url: z.string().url(),
+    });
+    const data = schema.parse(req.body);
+    const social = await prisma.socialLink.create({ data });
+    res.status(201).json(social);
+  }));
 
-  app.delete('/api/socials/:id', authenticateAdmin, async (req, res) => {
-    try {
-      await prisma.socialLink.delete({ where: { id: req.params.id } });
-      res.json({ message: 'Social link deleted' });
-    } catch (e) {
-      res.status(500).json({ error: 'Error deleting social link' });
-    }
-  });
+  app.delete('/api/socials/:id', authenticateAdmin, route('Error deleting social link', async (req, res) => {
+    await prisma.socialLink.delete({ where: { id: req.params.id } });
+    res.json({ message: 'Social link deleted' });
+  }));
 
   // Articles Routes
   app.get('/api/articles', async (req, res) => {
@@ -617,132 +551,94 @@ async function startServer() {
     res.json(articles);
   });
 
-  app.get('/api/articles/:id', async (req, res) => {
-    try {
-      const article = await prisma.article.update({
-        where: { id: req.params.id },
-        data: { views: { increment: 1 } }
-      });
-      res.json(article);
-    } catch (e) {
-      res.status(404).json({ error: 'Article not found' });
-    }
-  });
+  app.get('/api/articles/:id', route('Article not found', async (req, res) => {
+    const article = await prisma.article.update({
+      where: { id: req.params.id },
+      data: { views: { increment: 1 } }
+    });
+    res.json(article);
+  }, 404));
 
-  app.post('/api/articles', authenticateAdmin, async (req, res) => {
-    try {
-      const schema = z.object({
-        title: z.string().min(1),
-        title_uz: z.string().optional().or(z.literal('')),
-        title_ru: z.string().optional().or(z.literal('')),
-        content: z.string().min(1),
-        content_uz: z.string().optional().or(z.literal('')),
-        content_ru: z.string().optional().or(z.literal('')),
-        published: z.boolean().default(false),
-      });
-      const data = schema.parse(req.body);
-      const article = await prisma.article.create({ data });
-      res.status(201).json(article);
-    } catch (error: any) {
-      if (error instanceof z.ZodError) return res.status(400).json({ error: (error as any).errors });
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  });
+  app.post('/api/articles', authenticateAdmin, route('Internal server error', async (req, res) => {
+    const schema = z.object({
+      ...localizedText('title'),
+      ...localizedText('content'),
+      published: z.boolean().default(false),
+    });
+    const data = schema.parse(req.body);
+    const article = await prisma.article.create({ data });
+    res.status(201).json(article);
+  }));
 
-  app.put('/api/articles/:id', authenticateAdmin, async (req, res) => {
-    try {
-      const schema = z.object({
-        title: z.string().min(1).optional(),
-        title_uz: z.string().optional().or(z.literal('')),
-        title_ru: z.string().optional().or(z.literal('')),
-        content: z.string().min(1).optional(),
-        content_uz: z.string().optional().or(z.literal('')),
-        content_ru: z.string().optional().or(z.literal('')),
-        published: z.boolean().optional(),
-      });
-      const data = schema.parse(req.body);
-      const article = await prisma.article.update({ where: { id: req.params.id }, data });
-      res.json(article);
-    } catch (error: any) {
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  });
+  app.put('/api/articles/:id', authenticateAdmin, route('Internal server error', async (req, res) => {
+    const schema = z.object({
+      ...localizedText('title', { required: false }),
+      ...localizedText('content', { required: false }),
+      published: z.boolean().optional(),
+    });
+    const data = schema.parse(req.body);
+    const article = await prisma.article.update({ where: { id: req.params.id }, data });
+    res.json(article);
+  }));
 
-  app.delete('/api/articles/:id', authenticateAdmin, async (req, res) => {
-    try {
-      await prisma.article.delete({ where: { id: req.params.id } });
-      res.json({ success: true });
-    } catch (error: any) {
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  });
+  app.delete('/api/articles/:id', authenticateAdmin, route('Internal server error', async (req, res) => {
+    await prisma.article.delete({ where: { id: req.params.id } });
+    res.json({ success: true });
+  }));
 
   // Messages Routes
-  app.post('/api/messages', async (req, res) => {
-    try {
-      const schema = z.object({
-        name: z.string().min(1),
-        email: z.string().email(),
-        message: z.string().min(1),
-      });
-      const data = schema.parse(req.body);
-      const message = await prisma.message.create({ data });
-      
-      if (globalForBot.bot) {
-        const adminIdStr = await getSetting('telegramAdminId', '5976393074');
-        const adminId = parseInt(adminIdStr);
-        const text = `📬 Yangi xabar!\n\n👤 Ism: ${data.name}\n📧 Email: ${data.email}\n💬 Xabar: ${data.message}\n\n💡 Maslahat: Bu xabarga "Reply" qilib javob yozishingiz mumkin.\n\n#ID_${message.id}\n#EMAIL_${data.email}`;
-        
-        console.log(`Bot: Attempting to send message to adminId: ${adminId}`);
-        globalForBot.bot.sendMessage(adminId, text, {
-          reply_markup: {
-            inline_keyboard: [
-              [
-                { text: '✍️ Bot orqali javob', callback_data: `reply_${message.id}` }
-              ]
-            ]
-          }
-        }).then(() => {
-          console.log('Bot: Message sent successfully to Telegram');
-        }).catch((err) => {
-          console.error('Bot: Error sending message to Telegram:', err.message);
-        });
-      } else {
-        console.warn('Bot: globalForBot.bot is not defined, skipping Telegram notification');
-      }
+  app.post('/api/messages', route('Internal server error', async (req, res) => {
+    const schema = z.object({
+      name: z.string().min(1),
+      email: z.string().email(),
+      message: z.string().min(1),
+    });
+    const data = schema.parse(req.body);
+    const message = await prisma.message.create({ data });
 
-      res.status(201).json({ message: 'Message sent successfully' });
-    } catch (error: any) {
-      if (error instanceof z.ZodError) return res.status(400).json({ error: (error as any).errors });
-      res.status(500).json({ error: 'Internal server error' });
+    if (globalForBot.bot) {
+      const adminIdStr = await getSetting('telegramAdminId', '5976393074');
+      const adminId = parseInt(adminIdStr);
+      const text = `📬 Yangi xabar!\n\n👤 Ism: ${data.name}\n📧 Email: ${data.email}\n💬 Xabar: ${data.message}\n\n💡 Maslahat: Bu xabarga "Reply" qilib javob yozishingiz mumkin.\n\n#ID_${message.id}\n#EMAIL_${data.email}`;
+        
+      console.log(`Bot: Attempting to send message to adminId: ${adminId}`);
+      globalForBot.bot.sendMessage(adminId, text, {
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '✍️ Bot orqali javob', callback_data: `reply_${message.id}` }
+            ]
+          ]
+        }
+      }).then(() => {
+        console.log('Bot: Message sent successfully to Telegram');
+      }).catch((err) => {
+        console.error('Bot: Error sending message to Telegram:', err.message);
+      });
+    } else {
+      console.warn('Bot: globalForBot.bot is not defined, skipping Telegram notification');
     }
-  });
+
+    res.status(201).json({ message: 'Message sent successfully' });
+  }));
 
   app.get('/api/messages', authenticateAdmin, async (req, res) => {
     const messages = await prisma.message.findMany({ orderBy: { createdAt: 'desc' } });
     res.json(messages);
   });
 
-  app.put('/api/messages/:id/read', authenticateAdmin, async (req, res) => {
-    try {
-      const message = await prisma.message.update({
-        where: { id: req.params.id },
-        data: { read: true }
-      });
-      res.json(message);
-    } catch (error: any) {
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  });
+  app.put('/api/messages/:id/read', authenticateAdmin, route('Internal server error', async (req, res) => {
+    const message = await prisma.message.update({
+      where: { id: req.params.id },
+      data: { read: true }
+    });
+    res.json(message);
+  }));
 
-  app.delete('/api/messages/:id', authenticateAdmin, async (req, res) => {
-    try {
-      await prisma.message.delete({ where: { id: req.params.id } });
-      res.json({ success: true });
-    } catch (error: any) {
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  });
+  app.delete('/api/messages/:id', authenticateAdmin, route('Internal server error', async (req, res) => {
+    await prisma.message.delete({ where: { id: req.params.id } });
+    res.json({ success: true });
+  }));
 
   // Analytics Route
   app.get('/api/analytics', authenticateAdmin, async (req, res) => {
@@ -769,30 +665,26 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/update-credentials', authenticateAdmin, async (req, res) => {
-    try {
-      const schema = z.object({
-        email: z.string().email(),
-        password: z.string().min(6).optional().or(z.literal('')),
-      });
-      const { email, password } = schema.parse(req.body);
-      const adminId = (req as any).admin.id;
+  app.post('/api/admin/update-credentials', authenticateAdmin, route('Failed to update admin credentials', async (req, res) => {
+    const schema = z.object({
+      email: z.string().email(),
+      password: z.string().min(6).optional().or(z.literal('')),
+    });
+    const { email, password } = schema.parse(req.body);
+    const adminId = (req as any).admin.id;
 
-      const updateData: any = { email };
-      if (password) {
-        updateData.password = await bcrypt.hash(password, 10);
-      }
-
-      await prisma.admin.update({
-        where: { id: adminId },
-        data: updateData
-      });
-
-      res.json({ message: 'Admin credentials updated successfully' });
-    } catch (error: any) {
-      res.status(500).json({ error: 'Failed to update admin credentials' });
+    const updateData: { email: string; password?: string } = { email };
+    if (password) {
+      updateData.password = await bcrypt.hash(password, 10);
     }
-  });
+
+    await prisma.admin.update({
+      where: { id: adminId },
+      data: updateData
+    });
+
+    res.json({ message: 'Admin credentials updated successfully' });
+  }));
 
   // Force reset/ensure admin for user
   const targetEmail = 'ozodbekahmedov12007@gmail.com';
