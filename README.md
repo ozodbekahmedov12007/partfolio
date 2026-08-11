@@ -15,7 +15,12 @@ View your app in AI Studio: https://ai.studio/apps/57340b82-e0fa-4d67-a71c-970ac
 
 1. Install dependencies:
    `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
+2. Copy [.env.example](.env.example) to `.env.local` and fill it in. `JWT_SECRET` is required
+   (`openssl rand -hex 32`); set `ADMIN_EMAIL`/`ADMIN_PASSWORD` to seed the first admin account
+   when the database has none. Telegram/SMTP/Resend credentials are optional.
 3. Run the app:
    `npm run dev`
+
+Secrets belong in `.env.local` (git-ignored) or the admin Settings page, never in source.
+`prisma/dev.db` is git-ignored because it holds credentials and visitor messages.
 # partfolio
