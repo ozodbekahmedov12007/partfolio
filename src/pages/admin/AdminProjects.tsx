@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Trash2, ExternalLink, Github, Image as ImageIcon, FolderKanban } from 'lucide-react';
+import { apiFetch, authHeaders, getErrorMessage, jsonAuthHeaders } from '../../lib/api';
 
 export default function AdminProjects() {
   const [projects, setProjects] = useState([]);
@@ -17,12 +18,15 @@ export default function AdminProjects() {
     liveLink: '',
     imageUrl: ''
   });
+  const [error, setError] = useState('');
 
   const fetchProjects = async () => {
-    const res = await fetch('/api/projects');
-    if (res.ok) {
-      const data = await res.json();
-      setProjects(data);
+    try {
+      setProjects(await apiFetch('/api/projects'));
+      setError('');
+    } catch (err) {
+      console.error('Failed to load projects:', err);
+      setError(`Could not load projects: ${getErrorMessage(err)}`);
     }
   };
 
@@ -37,33 +41,33 @@ export default function AdminProjects() {
       reader.onloadend = () => {
         setNewProject({ ...newProject, imageUrl: reader.result as string });
       };
+      reader.onerror = () => {
+        console.error('Failed to read the selected image:', reader.error);
+        setError(`Could not read the selected image: ${reader.error?.message ?? 'unknown error'}`);
+      };
       reader.readAsDataURL(file);
     }
   };
 
   const handleAddProject = async (e: React.FormEvent) => {
     e.preventDefault();
-    const token = localStorage.getItem('adminToken');
-    
+
     // Convert comma separated string to array
     const techStackArray = newProject.techStack.split(',').map(s => s.trim()).filter(Boolean);
 
     const url = editingId ? `/api/projects/${editingId}` : '/api/projects';
     const method = editingId ? 'PUT' : 'POST';
 
-    const res = await fetch(url, {
-      method,
-      headers: { 
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
-        ...newProject,
-        techStack: techStackArray
-      })
-    });
-
-    if (res.ok) {
+    try {
+      await apiFetch(url, {
+        method,
+        headers: jsonAuthHeaders(),
+        body: JSON.stringify({
+          ...newProject,
+          techStack: techStackArray
+        })
+      });
+      setError('');
       setIsAdding(false);
       setEditingId(null);
       setNewProject({ 
@@ -78,9 +82,10 @@ export default function AdminProjects() {
         liveLink: '', 
         imageUrl: '' 
       });
-      fetchProjects();
-    } else {
-      alert('Failed to save project');
+      await fetchProjects();
+    } catch (err) {
+      console.error('Failed to save project:', err);
+      setError(`Failed to save project: ${getErrorMessage(err)}`);
     }
   };
 
@@ -103,19 +108,24 @@ export default function AdminProjects() {
   };
 
   const handleDelete = async (id: string) => {
-    const token = localStorage.getItem('adminToken');
-    const res = await fetch(`/api/projects/${id}`, {
-      method: 'DELETE',
-      headers: { 'Authorization': `Bearer ${token}` }
-    });
-
-    if (res.ok) {
-      fetchProjects();
+    try {
+      await apiFetch(`/api/projects/${id}`, {
+        method: 'DELETE',
+        headers: authHeaders()
+      });
+      setError('');
+      await fetchProjects();
+    } catch (err) {
+      console.error('Failed to delete project:', err);
+      setError(`Failed to delete project: ${getErrorMessage(err)}`);
     }
   };
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+      )}
       <div className="flex justify-between items-center">
         <h2 className="text-2xl font-bold text-gray-900">Manage Projects</h2>
         <button 

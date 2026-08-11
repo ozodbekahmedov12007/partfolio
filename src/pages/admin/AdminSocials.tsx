@@ -1,46 +1,62 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Trash2, Link as LinkIcon } from 'lucide-react';
+import { apiFetch, authHeaders, getErrorMessage, jsonAuthHeaders } from '../../lib/api';
 
 export default function AdminSocials() {
   const [socials, setSocials] = useState([]);
   const [isAdding, setIsAdding] = useState(false);
   const [newSocial, setNewSocial] = useState({ platform: 'GitHub', url: '' });
+  const [error, setError] = useState('');
 
   const fetchSocials = async () => {
-    const res = await fetch('/api/socials');
-    if (res.ok) setSocials(await res.json());
+    try {
+      setSocials(await apiFetch('/api/socials'));
+      setError('');
+    } catch (err) {
+      console.error('Failed to load social links:', err);
+      setError(`Could not load social links: ${getErrorMessage(err)}`);
+    }
   };
 
   useEffect(() => { fetchSocials(); }, []);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    const token = localStorage.getItem('adminToken');
-    const res = await fetch('/api/socials', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-      body: JSON.stringify(newSocial)
-    });
-    if (res.ok) {
+    try {
+      await apiFetch('/api/socials', {
+        method: 'POST',
+        headers: jsonAuthHeaders(),
+        body: JSON.stringify(newSocial)
+      });
+      setError('');
       setIsAdding(false);
       setNewSocial({ platform: 'GitHub', url: '' });
-      fetchSocials();
-    } else {
-      alert('Failed to add social link');
+      await fetchSocials();
+    } catch (err) {
+      console.error('Failed to add social link:', err);
+      setError(`Failed to add social link: ${getErrorMessage(err)}`);
     }
   };
 
   const handleDelete = async (id: string) => {
-    const token = localStorage.getItem('adminToken');
-    const res = await fetch(`/api/socials/${id}`, {
-      method: 'DELETE',
-      headers: { 'Authorization': `Bearer ${token}` }
-    });
-    if (res.ok) fetchSocials();
+    try {
+      await apiFetch(`/api/socials/${id}`, {
+        method: 'DELETE',
+        headers: authHeaders()
+      });
+      setError('');
+      await fetchSocials();
+    } catch (err) {
+      console.error('Failed to delete social link:', err);
+      setError(`Failed to delete social link: ${getErrorMessage(err)}`);
+    }
   };
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+      )}
       <div className="flex justify-between items-center">
         <h2 className="text-2xl font-bold text-gray-900">Manage Social Links</h2>
         <button onClick={() => setIsAdding(!isAdding)} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors shadow-sm">

@@ -1,38 +1,61 @@
 import { Outlet, Navigate, Link, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { LayoutDashboard, LogOut, FolderKanban, FileText, MessageSquare, Code2, Link as LinkIcon, Settings } from 'lucide-react';
+import { ApiError, apiFetch, authHeaders, getAdminToken, getErrorMessage } from '../../lib/api';
+
+type AuthState = 'checking' | 'authenticated' | 'unauthenticated' | 'error';
 
 export default function AdminLayout() {
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
+  const [authState, setAuthState] = useState<AuthState>('checking');
+  const [authError, setAuthError] = useState('');
   const navigate = useNavigate();
 
   useEffect(() => {
     const checkAuth = async () => {
-      const token = localStorage.getItem('adminToken');
-      if (!token) {
-        setIsAuthenticated(false);
+      if (!getAdminToken()) {
+        setAuthState('unauthenticated');
         return;
       }
       try {
-        const res = await fetch('/api/auth/me', {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        setIsAuthenticated(res.ok);
-      } catch {
-        setIsAuthenticated(false);
+        await apiFetch('/api/auth/me', { headers: authHeaders() });
+        setAuthState('authenticated');
+      } catch (error) {
+        console.error('Admin session check failed:', error);
+        // Only an explicit rejection means the session is gone; anything else
+        // (server down, network failure) must be surfaced, not treated as logout.
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          setAuthState('unauthenticated');
+          return;
+        }
+        setAuthError(getErrorMessage(error));
+        setAuthState('error');
       }
     };
     checkAuth();
   }, []);
 
   const handleLogout = async () => {
-    await fetch('/api/auth/logout', { method: 'POST' });
-    localStorage.removeItem('adminToken');
-    navigate('/admin/login');
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+    } catch (error) {
+      // The local session is dropped regardless, but the failure must be visible.
+      console.error('Server-side logout failed:', error);
+    } finally {
+      localStorage.removeItem('adminToken');
+      navigate('/admin/login');
+    }
   };
 
-  if (isAuthenticated === null) return <div className="p-8 text-center">Loading...</div>;
-  if (!isAuthenticated) return <Navigate to="/admin/login" replace />;
+  if (authState === 'checking') return <div className="p-8 text-center">Loading...</div>;
+  if (authState === 'error') return (
+    <div className="p-8 text-center space-y-4">
+      <p className="text-red-600">Could not verify your session: {authError}</p>
+      <button onClick={() => window.location.reload()} className="px-4 py-2 bg-gray-900 text-white rounded-md hover:bg-gray-800 transition-colors">
+        Retry
+      </button>
+    </div>
+  );
+  if (authState === 'unauthenticated') return <Navigate to="/admin/login" replace />;
 
   return (
     <div className="flex h-screen bg-gray-100">

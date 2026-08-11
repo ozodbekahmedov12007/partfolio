@@ -1,5 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { Save, Loader2 } from 'lucide-react';
+import { apiFetch, getAdminToken, getErrorMessage, jsonAuthHeaders, authHeaders } from '../../lib/api';
+
+/** Reads the admin email out of the JWT payload without letting a malformed token break the page. */
+function emailFromToken(token: string): string | null {
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1] ?? ''));
+    return typeof payload?.email === 'string' ? payload.email : null;
+  } catch (error) {
+    console.warn('Could not decode the admin token:', getErrorMessage(error));
+    return null;
+  }
+}
 
 export default function AdminSettings() {
   const [activeLang, setActiveLang] = useState<'en' | 'uz' | 'ru'>('en');
@@ -43,31 +55,30 @@ export default function AdminSettings() {
   const [isTestingBot, setIsTestingBot] = useState(false);
   const [adminCreds, setAdminCreds] = useState({ email: '', password: '' });
   const [isUpdatingCreds, setIsUpdatingCreds] = useState(false);
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
     const fetchSettings = async () => {
       try {
-        const res = await fetch('/api/settings');
-        if (res.ok) {
-          const data = await res.json();
-          if (Object.keys(data).length > 0) {
-            setSettings(prev => ({ ...prev, ...data }));
-          }
+        const data = await apiFetch<Record<string, string>>('/api/settings');
+        if (Object.keys(data).length > 0) {
+          setSettings(prev => ({ ...prev, ...data }));
         }
-
-        // Also fetch current admin email
-        const token = localStorage.getItem('adminToken');
-        if (token) {
-          const payload = JSON.parse(atob(token.split('.')[1]));
-          setAdminCreds(prev => ({ ...prev, email: payload.email }));
-        }
+        setLoadError('');
       } catch (error) {
         console.error('Failed to fetch settings:', error);
+        setLoadError(`Could not load saved settings, showing defaults: ${getErrorMessage(error)}`);
       } finally {
         setIsLoading(false);
       }
     };
     fetchSettings();
+
+    const token = getAdminToken();
+    const email = token ? emailFromToken(token) : null;
+    if (email) {
+      setAdminCreds(prev => ({ ...prev, email }));
+    }
   }, []);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -79,23 +90,15 @@ export default function AdminSettings() {
     e.preventDefault();
     setIsSaving(true);
     try {
-      const token = localStorage.getItem('adminToken');
-      const res = await fetch('/api/settings', {
+      await apiFetch('/api/settings', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
+        headers: jsonAuthHeaders(),
         body: JSON.stringify(settings)
       });
-      if (res.ok) {
-        alert('Settings saved successfully!');
-      } else {
-        alert('Failed to save settings.');
-      }
+      alert('Settings saved successfully!');
     } catch (error) {
       console.error('Error saving settings:', error);
-      alert('Error saving settings.');
+      alert(`Failed to save settings: ${getErrorMessage(error)}`);
     } finally {
       setIsSaving(false);
     }
@@ -104,22 +107,14 @@ export default function AdminSettings() {
   const handleTestBot = async () => {
     setIsTestingBot(true);
     try {
-      const token = localStorage.getItem('adminToken');
-      const res = await fetch('/api/test-bot', {
+      await apiFetch('/api/test-bot', {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
+        headers: authHeaders()
       });
-      const data = await res.json();
-      if (res.ok) {
-        alert('Sinov xabari yuborildi! Telegram botingizni tekshiring.');
-      } else {
-        alert(`Xatolik: ${data.error}`);
-      }
+      alert('Sinov xabari yuborildi! Telegram botingizni tekshiring.');
     } catch (error) {
       console.error('Error testing bot:', error);
-      alert('Xatolik yuz berdi.');
+      alert(`Xatolik: ${getErrorMessage(error)}`);
     } finally {
       setIsTestingBot(false);
     }
@@ -131,26 +126,18 @@ export default function AdminSettings() {
     
     setIsUpdatingCreds(true);
     try {
-      const token = localStorage.getItem('adminToken');
-      const res = await fetch('/api/admin/update-credentials', {
+      await apiFetch('/api/admin/update-credentials', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
+        headers: jsonAuthHeaders(),
         body: JSON.stringify(adminCreds)
       });
-      if (res.ok) {
-        alert('Admin credentials updated! Please log in again if you changed your email.');
-        if (adminCreds.password) {
-          setAdminCreds(prev => ({ ...prev, password: '' }));
-        }
-      } else {
-        const data = await res.json();
-        alert(`Failed: ${data.error}`);
+      alert('Admin credentials updated! Please log in again if you changed your email.');
+      if (adminCreds.password) {
+        setAdminCreds(prev => ({ ...prev, password: '' }));
       }
     } catch (error) {
-      alert('Error updating credentials');
+      console.error('Error updating credentials:', error);
+      alert(`Failed to update credentials: ${getErrorMessage(error)}`);
     } finally {
       setIsUpdatingCreds(false);
     }
@@ -162,6 +149,9 @@ export default function AdminSettings() {
 
   return (
     <div className="space-y-6">
+      {loadError && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{loadError}</div>
+      )}
       <div className="flex justify-between items-center">
         <div className="space-y-1">
           <h2 className="text-2xl font-bold text-gray-900">Portfolio Settings</h2>

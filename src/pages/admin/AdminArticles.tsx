@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Trash2, FileText, Check, X } from 'lucide-react';
+import { apiFetch, authHeaders, getErrorMessage, jsonAuthHeaders } from '../../lib/api';
 
 export default function AdminArticles() {
   const [articles, setArticles] = useState([]);
@@ -14,29 +15,32 @@ export default function AdminArticles() {
     content_ru: '', 
     published: false 
   });
+  const [error, setError] = useState('');
 
   const fetchArticles = async () => {
-    const token = localStorage.getItem('adminToken');
-    const res = await fetch('/api/articles/all', {
-      headers: { 'Authorization': `Bearer ${token}` }
-    });
-    if (res.ok) setArticles(await res.json());
+    try {
+      setArticles(await apiFetch('/api/articles/all', { headers: authHeaders() }));
+      setError('');
+    } catch (err) {
+      console.error('Failed to load articles:', err);
+      setError(`Could not load articles: ${getErrorMessage(err)}`);
+    }
   };
 
   useEffect(() => { fetchArticles(); }, []);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    const token = localStorage.getItem('adminToken');
     const url = editingId ? `/api/articles/${editingId}` : '/api/articles';
     const method = editingId ? 'PUT' : 'POST';
 
-    const res = await fetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-      body: JSON.stringify(newArticle)
-    });
-    if (res.ok) {
+    try {
+      await apiFetch(url, {
+        method,
+        headers: jsonAuthHeaders(),
+        body: JSON.stringify(newArticle)
+      });
+      setError('');
       setIsAdding(false);
       setEditingId(null);
       setNewArticle({ 
@@ -48,9 +52,10 @@ export default function AdminArticles() {
         content_ru: '', 
         published: false 
       });
-      fetchArticles();
-    } else {
-      alert('Failed to save article');
+      await fetchArticles();
+    } catch (err) {
+      console.error('Failed to save article:', err);
+      setError(`Failed to save article: ${getErrorMessage(err)}`);
     }
   };
 
@@ -70,26 +75,39 @@ export default function AdminArticles() {
   };
 
   const handleTogglePublish = async (id: string, currentStatus: boolean) => {
-    const token = localStorage.getItem('adminToken');
-    const res = await fetch(`/api/articles/${id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-      body: JSON.stringify({ published: !currentStatus })
-    });
-    if (res.ok) fetchArticles();
+    try {
+      await apiFetch(`/api/articles/${id}`, {
+        method: 'PUT',
+        headers: jsonAuthHeaders(),
+        body: JSON.stringify({ published: !currentStatus })
+      });
+      setError('');
+      await fetchArticles();
+    } catch (err) {
+      console.error('Failed to change publish state:', err);
+      setError(`Failed to ${currentStatus ? 'unpublish' : 'publish'} article: ${getErrorMessage(err)}`);
+    }
   };
 
   const handleDelete = async (id: string) => {
-    const token = localStorage.getItem('adminToken');
-    const res = await fetch(`/api/articles/${id}`, {
-      method: 'DELETE',
-      headers: { 'Authorization': `Bearer ${token}` }
-    });
-    if (res.ok) fetchArticles();
+    try {
+      await apiFetch(`/api/articles/${id}`, {
+        method: 'DELETE',
+        headers: authHeaders()
+      });
+      setError('');
+      await fetchArticles();
+    } catch (err) {
+      console.error('Failed to delete article:', err);
+      setError(`Failed to delete article: ${getErrorMessage(err)}`);
+    }
   };
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+      )}
       <div className="flex justify-between items-center">
         <h2 className="text-2xl font-bold text-gray-900">Manage Articles</h2>
         <button onClick={() => {
